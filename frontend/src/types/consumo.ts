@@ -79,3 +79,24 @@ export interface ControlMapaConsumo {
   resumen: { ok: number; atencion: number; error: number; sin_datos: number }
   franquicias: ControlFranquicia[]
 }
+
+/** Platos concretos (nombre del POS) de unas franquicias: GET /dashboard/consumo-productos/platos */
+export interface ConsumoPlato {
+  nombre: string
+  rubro: string
+  producto: string
+  franquicias: number
+  unidades: number
+  equivalentes: number
+  kg: number
+  usd: number
+  ars: number
+  cantidad: number
+}
+
+export interface ConsumoPlatosResponse {
+  desde: string
+  hasta: string
+  franquicia_ids: number[]
+  platos: ConsumoPlato[]
+}

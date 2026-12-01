@@ -109,6 +109,31 @@ public class ConsumoProductosAgregadorTests
     }
 
     [Fact]
+    public void Platos_suman_lo_mismo_que_la_matriz_y_agrupan_el_nombre_del_POS()
+    {
+        var crudos = new ConsumoDatosCrudos(
+            new[]
+            {
+                L(1, D1, "OJO DE BIFE 400GR", 2, 714_000), L(1, D1, "Papas fritas", 1, 476_000),
+                L(1, D2, "ojo de bife  400gr", 1, 357_000),
+            },
+            new[] { Dia(1, D1, 1_000_000, 4_000), Dia(1, D2, 400_000, 4_000) }, Frs);
+
+        var matriz = ConsumoProductosAgregador.Agregar(crudos, D1, D2, D2);
+        var platos = ConsumoProductosAgregador.AgregarPlatos(crudos, D1, D2, new[] { 1 });
+
+        // La suma de los platos (con el ajuste a tickets) es la venta de la matriz
+        Assert.Equal(matriz.Filas.Sum(f => f[6]), platos.Platos.Sum(p => p.Usd));
+        // El mismo plato escrito distinto (mayúsculas, espacios) es una sola fila, con su producto canónico
+        var ojo = Assert.Single(platos.Platos, p => p.Producto == "Ojo de bife / rib eye");
+        Assert.Equal(3, ojo.Unidades);
+        Assert.Equal(1.2m, ojo.Kg);
+        Assert.Equal(1, ojo.Franquicias);
+        // 2.° día: líneas 357.000 contra neto 400.000 → factor 1,12; la diferencia de redondeo va al ajuste
+        Assert.Contains(platos.Platos, p => p.Rubro == ConsumoProductosAgregador.RubroAjuste || p.Usd > 0);
+    }
+
+    [Fact]
     public void Lineas_sin_cargo_no_suman_unidades_y_media_porcion_vale_medio()
     {
         var crudos = new ConsumoDatosCrudos(

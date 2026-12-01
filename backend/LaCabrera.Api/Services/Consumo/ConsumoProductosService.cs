@@ -68,9 +68,19 @@ public record ConsumoProductosDto(
     IReadOnlyList<decimal[]> Filas,
     ConsumoCoberturaDto Cobertura);
 
+/// <summary>
+/// Un plato concreto (nombre tal cual lo manda el POS) con su producto canónico, sumado en el rango y las franquicias
+/// pedidas. Mismas columnas que las filas de la matriz: unidades cobradas, equivalentes, kg, USD, ARS y cantidad POS.
+/// </summary>
+public record ConsumoPlatoDto(string Nombre, string Rubro, string Producto, int Franquicias,
+    decimal Unidades, decimal Equivalentes, decimal Kg, decimal Usd, decimal Ars, decimal Cantidad);
+
+public record ConsumoPlatosDto(string Desde, string Hasta, IReadOnlyList<int> FranquiciaIds, IReadOnlyList<ConsumoPlatoDto> Platos);
+
 public interface IConsumoProductosService
 {
     Task<ConsumoProductosDto> GetAsync(DateTime? desde, DateTime? hasta, int? franquiciaId);
+    Task<ConsumoPlatosDto> GetPlatosAsync(DateTime desde, DateTime hasta, IReadOnlyCollection<int> franquiciaIds);
 }
 
 public class ConsumoProductosService : IConsumoProductosService
@@ -92,6 +102,14 @@ public class ConsumoProductosService : IConsumoProductosService
 
         var crudos = await _repo.GetDatosAsync(d, h, franquiciaId);
         return ConsumoProductosAgregador.Agregar(crudos, d, h, max);
+    }
+
+    public async Task<ConsumoPlatosDto> GetPlatosAsync(DateTime desde, DateTime hasta, IReadOnlyCollection<int> franquiciaIds)
+    {
+        var (d, h) = desde.Date <= hasta.Date ? (desde.Date, hasta.Date) : (hasta.Date, desde.Date);
+        if ((h - d).TotalDays >= DiasMaximos) d = h.AddDays(-(DiasMaximos - 1));
+        var crudos = await _repo.GetDatosAsync(d, h, null, franquiciaIds);
+        return ConsumoProductosAgregador.AgregarPlatos(crudos, d, h, franquiciaIds);
     }
 }
 
@@ -233,5 +251,82 @@ public static class ConsumoProductosAgregador
             desde.ToString("yyyy-MM-dd"), hasta.ToString("yyyy-MM-dd"), fechaMaxima?.ToString("yyyy-MM-dd"),
             fechas, frDto, productos, diasDto, filasDto,
             new ConsumoCoberturaDto(usdTotal, usdTotal - usdSinClasificar - usdNoProducto - usdAjuste, usdSinClasificar, usdNoProducto, usdAjuste));
+    }
+
+    /// <summary>
+    /// Lo mismo que <see cref="Agregar"/> pero por plato (nombre del POS) en lugar de por día: mismas reglas de venta
+    /// (líneas escaladas al neto del ticket, cotización del día), de unidades y de rubros de control. La diferencia entre
+    /// las líneas y el neto de los tickets va a un plato "Ajuste a tickets", así la suma de los platos da la venta.
+    /// </summary>
+    public static ConsumoPlatosDto AgregarPlatos(ConsumoDatosCrudos crudos, DateTime desde, DateTime hasta, IReadOnlyCollection<int> franquiciaIds)
+    {
+        var dias = crudos.Dias.ToDictionary(x => (x.FranquiciaId, x.FechaNegocio.Date));
+        var sumaLineas = crudos.Lineas.GroupBy(l => (l.FranquiciaId, l.FechaNegocio.Date)).ToDictionary(g => g.Key, g => g.Sum(l => l.Importe));
+        decimal Factor((int, DateTime) k)
+        {
+            if (!dias.TryGetValue(k, out var dia) || !sumaLineas.TryGetValue(k, out var s) || s <= 0 || dia.VentaNeta <= 0) return 1m;
+            var f = dia.VentaNeta / s;
+            return f is >= FactorMinimo and <= FactorMaximo ? f : 1m;
+        }
+
+        var cache = new Dictionary<(string, string, string), ProductoClasificado>();
+        // clave: nombre normalizado (mayúsculas, espacios simples) + producto canónico
+        var acum = new Dictionary<(string Clave, string Rubro, string Producto), (string Nombre, HashSet<int> Frs, decimal[] V)>();
+        var usdLineas = new Dictionary<(int, DateTime), (decimal Usd, decimal Ars)>();
+
+        void Sumar(string nombre, string rubro, string producto, int fr, decimal u, decimal eq, decimal kg, decimal usd, decimal ars, decimal cant)
+        {
+            var clave = string.Join(' ', nombre.Trim().ToUpperInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+            if (!acum.TryGetValue((clave, rubro, producto), out var a))
+                acum[(clave, rubro, producto)] = a = (nombre.Trim(), new HashSet<int>(), new decimal[6]);
+            a.Frs.Add(fr);
+            a.V[0] += u; a.V[1] += eq; a.V[2] += kg; a.V[3] += usd; a.V[4] += ars; a.V[5] += cant;
+        }
+
+        foreach (var l in crudos.Lineas)
+        {
+            var clave = (l.FranquiciaId, l.FechaNegocio.Date);
+            if (clave.Item2 < desde.Date || clave.Item2 > hasta.Date) continue;
+            dias.TryGetValue(clave, out var dia);
+            var tc = dia?.UnidadesPorUsd is > 0 ? dia.UnidadesPorUsd.Value : (decimal?)null;
+            var k = (l.Nombre, l.Categoria, l.Familia);
+            if (!cache.TryGetValue(k, out var c)) cache[k] = c = ClasificadorProductos.Clasificar(l.Nombre, l.Categoria, l.Familia);
+
+            decimal u = 0, eq = 0, kg = 0, usd = 0, ars = 0;
+            if (tc is not null)
+            {
+                usd = l.Importe * Factor(clave) / tc.Value;
+                if (dia?.ArsPorUsd is > 0) ars = usd * dia.ArsPorUsd.Value;
+                if (c.Rubro != ClasificadorProductos.RubroNoProducto)
+                {
+                    var cobradas = l.Importe > 0 ? l.CantidadCobrada : 0;
+                    u = cobradas;
+                    eq = cobradas * (c.UnidadesPorItem ?? (c.EsMediaPorcion ? 0.5m : 1m));
+                    if (c.Gramos is int g && c.Rubro == "CARNES VACUNAS") kg = cobradas * g / 1000m;
+                }
+                var (su, sa) = usdLineas.GetValueOrDefault(clave);
+                usdLineas[clave] = (su + Math.Round(usd, 2), sa + Math.Round(ars, 0));
+            }
+            Sumar(string.IsNullOrWhiteSpace(l.Nombre) ? "(sin nombre)" : l.Nombre, c.Rubro, c.Producto, l.FranquiciaId, u, eq, kg, usd, ars, l.Cantidad);
+        }
+
+        // Diferencia entre las líneas y el neto de los tickets (mismo criterio que la matriz)
+        foreach (var x in crudos.Dias.Where(x => x.FechaNegocio.Date >= desde.Date && x.FechaNegocio.Date <= hasta.Date))
+        {
+            var usd = x.UnidadesPorUsd is > 0 ? Math.Round(x.VentaNeta / x.UnidadesPorUsd.Value, 2) : 0;
+            var ars = x.ArsPorUsd is > 0 && x.UnidadesPorUsd is > 0 ? Math.Round(x.VentaNeta / x.UnidadesPorUsd.Value * x.ArsPorUsd.Value, 0) : 0;
+            var conLineas = usdLineas.TryGetValue((x.FranquiciaId, x.FechaNegocio.Date), out var sl);
+            if (usd - sl.Usd != 0 || ars - sl.Ars != 0)
+                Sumar(conLineas ? ProductoAjuste : ProductoSinDetalle, RubroAjuste, conLineas ? ProductoAjuste : ProductoSinDetalle,
+                    x.FranquiciaId, 0, 0, 0, usd - sl.Usd, ars - sl.Ars, 0);
+        }
+
+        var platos = acum.Select(kv => new ConsumoPlatoDto(kv.Value.Nombre, kv.Key.Rubro, kv.Key.Producto, kv.Value.Frs.Count,
+                Math.Round(kv.Value.V[0], 2), Math.Round(kv.Value.V[1], 2), Math.Round(kv.Value.V[2], 3),
+                Math.Round(kv.Value.V[3], 2), Math.Round(kv.Value.V[4], 0), Math.Round(kv.Value.V[5], 2)))
+            .Where(p => p.Usd != 0 || p.Cantidad != 0 || p.Equivalentes != 0)
+            .OrderByDescending(p => p.Usd).ThenByDescending(p => p.Cantidad)
+            .ToList();
+        return new ConsumoPlatosDto(desde.ToString("yyyy-MM-dd"), hasta.ToString("yyyy-MM-dd"), franquiciaIds.ToList(), platos);
     }
 }
