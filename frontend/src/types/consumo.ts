@@ -92,6 +92,9 @@ export interface ConsumoPlato {
   usd: number
   ars: number
   cantidad: number
+  /** Cubiertos y tickets de las mesas que pidieron el plato */
+  cubiertos: number | null
+  tickets: number | null
 }
 
 export interface ConsumoPlatosResponse {
@@ -99,4 +102,6 @@ export interface ConsumoPlatosResponse {
   hasta: string
   franquicia_ids: number[]
   platos: ConsumoPlato[]
+  cubiertos_totales: number
+  tickets_totales: number
 }

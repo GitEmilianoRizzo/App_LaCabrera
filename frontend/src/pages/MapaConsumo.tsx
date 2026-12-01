@@ -1,34 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Calendar, Globe2, Pause, Play, RefreshCw, SkipBack } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Calendar, ChevronDown, Globe2, RefreshCw } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { LoadingPage } from '@/components/dashboard/LoadingState'
 import { ErrorBanner } from '@/components/dashboard/ErrorState'
-import { MapaMundo, type DatoPais, type DatoZona } from '@/components/consumo/MapaMundo'
-import { MatrizConsumo } from '@/components/consumo/MatrizConsumo'
+import { MatrizConsumo, METRICAS_MATRIZ, type FiltrosMatriz, type MetricaMatriz } from '@/components/consumo/MatrizConsumo'
 import { InformeConsumo } from '@/components/consumo/InformeConsumo'
 import { CuadreAlertas } from '@/components/consumo/CuadreAlertas'
 import { ControlRegla } from '@/components/consumo/ControlRegla'
 import { consumoApi } from '@/services/api'
 import type { ConsumoProductosResponse } from '@/types/consumo'
-import {
-  FAMILIAS, METRICAS, NC, acumular, armarInforme, crearModelo, familiaDe, formatoMetrica, gradienteSecuencial, lider,
-  nombreCorto, productosDelFiltro, valorMetrica, type AcumZona, type FiltroProducto, type Metrica, type Modelo,
-} from '@/lib/consumo'
-
-type ModoColor = 'intensidad' | 'lider'
-type Ventana = 'dia' | '7d' | 'acum'
-
-const VENTANAS: { key: Ventana; etiqueta: string }[] = [
-  { key: 'dia', etiqueta: 'Día' },
-  { key: '7d', etiqueta: 'Últimos 7 días' },
-  { key: 'acum', etiqueta: 'Acumulado' },
-]
-const VELOCIDADES = [{ ms: 1200, t: '1×' }, { ms: 600, t: '2×' }, { ms: 250, t: '4×' }]
-
-function rangoVentana(ventana: Ventana, f: number): [number, number] {
-  return ventana === 'dia' ? [f, f] : ventana === '7d' ? [f - 6, f] : [0, f]
-}
+import { acumular, armarInforme, crearModelo, esControl } from '@/lib/consumo'
 
 function useModoOscuro() {
   const [oscuro, setOscuro] = useState(() => document.documentElement.classList.contains('dark'))
@@ -40,29 +22,63 @@ function useModoOscuro() {
   return oscuro
 }
 
-const fechaLarga = (iso: string) =>
-  new Date(`${iso}T12:00:00`).toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })
 const fechaCorta = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+const titulo = (r: string) => r.charAt(0) + r.slice(1).toLowerCase()
 
-/** Agrega zonas al nivel país para pintar el mapa. */
-function porPais(m: Modelo, acum: AcumZona[], prods: number[], metrica: Metrica): DatoPais[] {
-  const grupos = new Map<string, number[]>()
-  m.zonas.forEach((z, i) => { if (z.pais.iso) grupos.set(z.pais.iso, [...(grupos.get(z.pais.iso) ?? []), i]) })
-  return [...grupos].map(([iso, zs]) => {
-    const a: AcumZona = { cubiertos: 0, tickets: 0, ventaUsd: 0, ventaArs: 0, dias: new Set(), franquicias: new Set(), prod: new Float64Array(m.nProd * NC) }
-    for (const i of zs) {
-      const b = acum[i]
-      a.cubiertos += b.cubiertos; a.tickets += b.tickets; a.ventaUsd += b.ventaUsd; a.ventaArs += b.ventaArs
-      for (let k = 0; k < a.prod.length; k++) a.prod[k] += b.prod[k]
-    }
-    const valor = valorMetrica(a, prods, metrica)
-    const l = lider(a, prods, metrica, m.data.productos.map(p => p.rubro))
-    return {
-      iso, nombre: m.zonas[zs[0]].pais.nombre, valor,
-      texto: `${METRICAS.find(x => x.key === metrica)!.etiqueta}: ${formatoMetrica(valor, metrica)}`,
-      lider: l !== null ? m.data.productos[l] : null,
-    }
-  })
+/** Selector con casillas. `seleccion` null = todos. */
+function MultiSelect({ etiqueta, opciones, seleccion, onChange, ancho = 'min-w-[200px]' }: {
+  etiqueta: string
+  opciones: { valor: string; texto: string; grupo?: string }[]
+  seleccion: Set<string> | null
+  onChange: (s: Set<string> | null) => void
+  ancho?: string
+}) {
+  const [abierto, setAbierto] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const cerrar = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setAbierto(false) }
+    document.addEventListener('mousedown', cerrar)
+    return () => document.removeEventListener('mousedown', cerrar)
+  }, [])
+  const texto = seleccion === null ? 'Todos' : seleccion.size === 0 ? 'Ninguno'
+    : seleccion.size === 1 ? opciones.find(o => o.valor === [...seleccion][0])?.texto ?? '1' : `${seleccion.size} elegidos`
+  const alternar = (v: string) => {
+    const base = seleccion ?? new Set(opciones.map(o => o.valor))
+    const n = new Set(base)
+    if (n.has(v)) n.delete(v); else n.add(v)
+    onChange(n.size === opciones.length ? null : n)
+  }
+  let grupoAnterior: string | undefined
+  return (
+    <div className="relative flex items-center gap-2 text-sm" ref={ref}>
+      <span className="font-medium">{etiqueta}:</span>
+      <button type="button" onClick={() => setAbierto(a => !a)}
+        className={`${ancho} flex items-center justify-between gap-2 px-2 py-1 border rounded-md bg-white dark:bg-gray-800 dark:border-gray-600`}>
+        <span className="truncate max-w-[180px]">{texto}</span><ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+      </button>
+      {abierto && (
+        <div className="absolute left-0 top-full z-50 mt-1 w-72 max-h-80 overflow-y-auto rounded-lg border bg-white dark:bg-gray-800 dark:border-gray-600 shadow-lg p-2 text-sm">
+          <div className="flex gap-3 pb-2 mb-1 border-b dark:border-gray-600 text-xs">
+            <button type="button" className="underline" onClick={() => onChange(null)}>Todos</button>
+            <button type="button" className="underline" onClick={() => onChange(new Set())}>Ninguno</button>
+          </div>
+          {opciones.map(o => {
+            const cabecera = o.grupo && o.grupo !== grupoAnterior ? o.grupo : null
+            grupoAnterior = o.grupo
+            return (
+              <div key={o.valor}>
+                {cabecera && <p className="mt-2 mb-0.5 text-[11px] uppercase tracking-wide text-muted-foreground">{cabecera}</p>}
+                <label className="flex items-center gap-2 py-0.5 cursor-pointer">
+                  <input type="checkbox" className="accent-cabrera-burgundy" checked={seleccion === null || seleccion.has(o.valor)} onChange={() => alternar(o.valor)} />
+                  <span className="truncate">{o.texto}</span>
+                </label>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function MapaConsumo() {
@@ -72,18 +88,13 @@ export function MapaConsumo() {
   const [error, setError] = useState<string | null>(null)
   const [desde, setDesde] = useState('')
   const [hasta, setHasta] = useState('')
-
-  const [filtro, setFiltro] = useState<FiltroProducto>('todos')
-  const [metrica, setMetrica] = useState<Metrica>('usd')
-  const [modoColor, setModoColor] = useState<ModoColor>('intensidad')
-  const [ventana, setVentana] = useState<Ventana>('dia')
-  const [frame, setFrame] = useState<number | null>(null) // null = rango completo
-  const [jugando, setJugando] = useState(false)
-  const [velocidad, setVelocidad] = useState(VELOCIDADES[1].ms)
-  const [enfocar, setEnfocar] = useState<{ key: string; seq: number } | null>(null)
+  const [metrica, setMetrica] = useState<MetricaMatriz>('usd')
+  const [paises, setPaises] = useState<Set<string> | null>(null)
+  const [franquicias, setFranquicias] = useState<Set<string> | null>(null)
+  const [rubros, setRubros] = useState<Set<string> | null>(null)
 
   const cargar = useCallback(async (d?: string, h?: string) => {
-    setCargando(true); setError(null); setJugando(false); setFrame(null)
+    setCargando(true); setError(null)
     try {
       const r = await consumoApi.getConsumoProductos({ fechaDesde: d || undefined, fechaHasta: h || undefined })
       setData(r); setDesde(r.desde); setHasta(r.hasta)
@@ -93,63 +104,31 @@ export function MapaConsumo() {
       setCargando(false)
     }
   }, [])
-
   useEffect(() => { cargar() }, [cargar])
 
   const modelo = useMemo(() => (data ? crearModelo(data) : null), [data])
   const n = data?.fechas.length ?? 0
-  const prods = useMemo(() => (modelo ? productosDelFiltro(modelo, filtro) : []), [modelo, filtro])
-
-  // Play: avanza un día por tick; al llegar al final se detiene.
-  useEffect(() => {
-    if (!jugando || !n) return
-    const id = window.setInterval(() => {
-      setFrame(f => {
-        const sig = f === null ? 0 : f + 1
-        if (sig >= n - 1) { setJugando(false); return n - 1 }
-        return sig
-      })
-    }, velocidad)
-    return () => window.clearInterval(id)
-  }, [jugando, velocidad, n])
-
-  const [i0, i1] = frame === null ? [0, n - 1] : rangoVentana(ventana, frame)
-  const acum = useMemo(() => (modelo ? acumular(modelo, i0, i1) : []), [modelo, i0, i1])
   const acumTotal = useMemo(() => (modelo ? acumular(modelo, 0, n - 1) : []), [modelo, n])
 
-  // Escala fija durante el play: el máximo de todos los cuadros, así los colores se comparan entre días.
-  const maximos = useMemo(() => {
-    if (!modelo || !n) return { pais: 0, zona: 0 }
-    const cuadros = frame === null ? [[0, n - 1]] : ventana === 'acum' ? [[0, n - 1]] : Array.from({ length: n }, (_, f) => rangoVentana(ventana, f))
-    let pais = 0, zona = 0
-    for (const [a, b] of cuadros) {
-      const ac = acumular(modelo, a, b)
-      for (const z of ac) zona = Math.max(zona, valorMetrica(z, prods, metrica))
-      for (const p of porPais(modelo, ac, prods, metrica)) pais = Math.max(pais, p.valor)
-    }
-    return { pais, zona }
-  }, [modelo, n, prods, metrica, ventana, frame === null]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const etiquetaMetrica = METRICAS.find(x => x.key === metrica)!.etiqueta
-  const datosZonas: DatoZona[] = useMemo(() => {
+  // Opciones de los filtros (país de cada franquicia según el mapa de zonas)
+  const opcionesPais = useMemo(() => (modelo ? [...new Set(modelo.zonas.map(z => z.pais.nombre))].sort((a, b) => a.localeCompare(b, 'es')).map(p => ({ valor: p, texto: p })) : []), [modelo])
+  const opcionesFr = useMemo(() => {
     if (!modelo) return []
-    const rubrosProd = modelo.data.productos.map(p => p.rubro)
-    return modelo.zonas.map((z, i) => {
-      const a = acum[i]
-      const valor = valorMetrica(a, prods, metrica)
-      const l = lider(a, prods, metrica, rubrosProd)
-      return {
-        zona: z, valor, texto: formatoMetrica(valor, metrica),
-        lider: l !== null ? modelo.data.productos[l] : null,
-        detalle: [
-          `${etiquetaMetrica}: ${formatoMetrica(valor, metrica)}`,
-          ...(l !== null ? [`Más vendido: ${nombreCorto(modelo.data.productos[l].producto)}`] : []),
-          `${a.franquicias.size} ${a.franquicias.size === 1 ? 'local' : 'locales'} · ${a.dias.size} días con datos · ${Math.round(a.cubiertos).toLocaleString('es-AR')} cubiertos`,
-        ],
-      }
-    })
-  }, [modelo, acum, prods, metrica, etiquetaMetrica])
-  const datosPaises = useMemo(() => (modelo ? porPais(modelo, acum, prods, metrica) : []), [modelo, acum, prods, metrica])
+    return modelo.data.franquicias.flatMap((f, fi) => {
+      const z = modelo.zonaDeFr[fi]
+      if (z < 0) return []
+      const pais = modelo.zonas[z].pais.nombre
+      if (paises && !paises.has(pais)) return []
+      return [{ valor: String(f.id), texto: f.nombre || f.codigo, grupo: pais }]
+    }).sort((a, b) => a.grupo.localeCompare(b.grupo, 'es') || a.texto.localeCompare(b.texto, 'es'))
+  }, [modelo, paises])
+  const opcionesRubro = useMemo(() => (data ? [...new Set(data.productos.map(p => p.rubro))].filter(r => !esControl(r)).sort((a, b) => a.localeCompare(b, 'es')).map(r => ({ valor: r, texto: titulo(r) })) : []), [data])
+
+  const filtros: FiltrosMatriz = useMemo(() => ({
+    paises,
+    franquicias: franquicias ? new Set([...franquicias].map(Number)) : null,
+    rubros,
+  }), [paises, franquicias, rubros])
 
   const informe = useMemo(() => (modelo ? armarInforme(modelo, acumTotal) : null), [modelo, acumTotal])
   const avisos = useMemo(() => {
@@ -163,32 +142,12 @@ export function MapaConsumo() {
     return a
   }, [data])
 
-  const rubros = useMemo(() => {
-    if (!data) return []
-    const m = new Map<string, number[]>()
-    data.productos.forEach((p, i) => { if (p.rubro !== 'SIN CLASIFICAR') m.set(p.rubro, [...(m.get(p.rubro) ?? []), i]) })
-    return [...m].sort((a, b) => a[0].localeCompare(b[0], 'es'))
-  }, [data])
-  const paisesActivos = useMemo(() => [...new Set(datosZonas.filter(z => z.zona.coord).map(z => z.zona.pais.nombre))], [datosZonas])
-  const familiasPresentes = useMemo(() => {
-    const ks = new Set(datosPaises.flatMap(p => (p.lider ? [familiaDe(p.lider.rubro).key] : [])))
-    datosZonas.forEach(z => z.lider && ks.add(familiaDe(z.lider.rubro).key))
-    return FAMILIAS.filter(f => ks.has(f.key))
-  }, [datosPaises, datosZonas])
-
   if (cargando && !data) return <LoadingPage />
   if (error && !data) return <ErrorBanner message={error} onRetry={() => cargar(desde, hasta)} />
   if (!data || !modelo) return null
 
   const periodo = `${fechaCorta(data.desde)} al ${fechaCorta(data.hasta)}`
-  const etiquetaVentana = frame === null ? `Rango completo · ${periodo}`
-    : ventana === 'dia' ? fechaLarga(data.fechas[frame])
-    : ventana === '7d' ? `7 días al ${fechaCorta(data.fechas[frame])}`
-    : `Acumulado al ${fechaCorta(data.fechas[frame])}`
-  const filtroTexto = filtro === 'todos' ? 'Todos los productos'
-    : filtro.startsWith('r:') ? filtro.slice(2).charAt(0) + filtro.slice(3).toLowerCase()
-    : data.productos[Number(filtro.slice(2))]?.producto
-
+  const metricaSel = METRICAS_MATRIZ.find(x => x.key === metrica)!
   const sel = 'px-2 py-1 text-sm border rounded-md focus:outline-none focus:ring-2 focus:ring-cabrera-burgundy/50 bg-white dark:bg-gray-800 dark:border-gray-600 dark:text-white'
   const seg = (activo: boolean) => `px-3 py-1 text-sm ${activo ? 'bg-cabrera-burgundy text-white' : 'hover:bg-gray-100 dark:hover:bg-gray-700'}`
 
@@ -198,10 +157,10 @@ export function MapaConsumo() {
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
           <Globe2 className="h-6 w-6 text-cabrera-gold" /> Mapa de Consumo
         </h1>
-        <p className="text-muted-foreground">Qué se come y se toma en cada zona de La Cabrera: productos unificados entre franquicias, en cantidades, USD y ARS.</p>
+        <p className="text-muted-foreground">Qué se come y se toma en cada país, franquicia y plato de La Cabrera: productos unificados entre franquicias.</p>
       </div>
 
-      {/* Filtros: una sola fila arriba de todo */}
+      {/* Filtros */}
       <Card>
         <CardContent className="p-4 flex flex-wrap items-center gap-x-5 gap-y-3">
           <div className="flex items-center gap-2">
@@ -214,118 +173,37 @@ export function MapaConsumo() {
               <RefreshCw className={`h-3.5 w-3.5 ${cargando ? 'animate-spin' : ''}`} /> Aplicar
             </Button>
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <span className="font-medium">Producto:</span>
-            <select className={`${sel} max-w-[260px]`} value={filtro} onChange={e => setFiltro(e.target.value)}>
-              <option value="todos">Todos los productos</option>
-              <optgroup label="Rubros">
-                {rubros.map(([r]) => <option key={r} value={`r:${r}`}>{r.charAt(0) + r.slice(1).toLowerCase()}</option>)}
-              </optgroup>
-              {rubros.map(([r, ps]) => (
-                <optgroup key={r} label={r.charAt(0) + r.slice(1).toLowerCase()}>
-                  {ps.map(i => <option key={i} value={`p:${i}`}>{data.productos[i].producto}</option>)}
-                </optgroup>
-              ))}
-            </select>
-          </label>
+          <MultiSelect etiqueta="País" opciones={opcionesPais} seleccion={paises} onChange={s => { setPaises(s); setFranquicias(null) }} ancho="min-w-[140px]" />
+          <MultiSelect etiqueta="Franquicias" opciones={opcionesFr} seleccion={franquicias} onChange={setFranquicias} />
+          <MultiSelect etiqueta="Rubros" opciones={opcionesRubro} seleccion={rubros} onChange={setRubros} />
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium">Medir en:</span>
             <div className="flex rounded-lg border dark:border-gray-600 overflow-hidden">
-              {METRICAS.map(m => <button key={m.key} className={seg(metrica === m.key)} onClick={() => setMetrica(m.key)}>{m.etiqueta}</button>)}
+              {METRICAS_MATRIZ.map(m => <button key={m.key} title={m.ayuda} className={seg(metrica === m.key)} onClick={() => setMetrica(m.key)}>{m.etiqueta}</button>)}
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium">Colorear por:</span>
-            <div className="flex rounded-lg border dark:border-gray-600 overflow-hidden">
-              <button className={seg(modoColor === 'intensidad')} onClick={() => setModoColor('intensidad')}>Intensidad</button>
-              <button className={seg(modoColor === 'lider')} onClick={() => setModoColor('lider')}>Producto líder</button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Mapa */}
-      <Card>
-        <CardHeader className="pb-2">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <CardTitle className="text-lg">{filtroTexto} · {etiquetaMetrica}</CardTitle>
-              <p className="text-sm text-muted-foreground">{etiquetaVentana}</p>
-            </div>
-            {modoColor === 'intensidad' ? (
-              <div className="flex items-center gap-2 text-xs text-muted-foreground" aria-label="Escala de color">
-                <span>Menos</span>
-                <span className="h-2.5 w-40 rounded-full" style={{ background: gradienteSecuencial(oscuro) }} />
-                <span>Más{maximos.pais > 0 ? ` (${formatoMetrica(maximos.pais, metrica)})` : ''}</span>
-              </div>
-            ) : (
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs max-w-xl justify-end" aria-label="Familias de producto">
-                {familiasPresentes.map(f => (
-                  <span key={f.key} className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm" style={{ background: oscuro ? f.oscuro : f.claro }} />{f.nombre}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-1.5 pt-2">
-            <button onClick={() => setEnfocar({ key: '*', seq: Date.now() })} className="text-xs px-2 py-0.5 rounded-full border dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700">🌎 Mundo</button>
-            {paisesActivos.map(p => (
-              <button key={p} onClick={() => setEnfocar({ key: p, seq: Date.now() })} className="text-xs px-2 py-0.5 rounded-full border dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700">{p}</button>
-            ))}
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <MapaMundo
-            zonas={datosZonas}
-            paises={datosPaises}
-            maxPais={maximos.pais}
-            maxZona={maximos.zona}
-            modo={modoColor}
-            oscuro={oscuro}
-            enfocar={enfocar}
-            overlay={frame !== null ? (
-              <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-white/85 dark:bg-gray-900/85 px-3 py-1.5 shadow-sm">
-                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{VENTANAS.find(v => v.key === ventana)!.etiqueta}</p>
-                <p className="text-lg font-bold tabular-nums">{fechaLarga(data.fechas[frame])}</p>
-              </div>
-            ) : undefined}
-          />
-
-          {/* Play día a día */}
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border dark:border-gray-700 px-3 py-2">
-            <Button size="sm" onClick={() => { if (frame === null || frame >= n - 1) setFrame(0); setJugando(j => !j) }} className="gap-1 bg-cabrera-burgundy hover:bg-cabrera-burgundy/90 text-white" aria-label={jugando ? 'Pausar' : 'Reproducir'}>
-              {jugando ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />} {jugando ? 'Pausa' : 'Play'}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => { setJugando(false); setFrame(null) }} title="Volver al rango completo" className="gap-1">
-              <SkipBack className="h-4 w-4" /> Rango completo
-            </Button>
-            <input type="range" min={0} max={Math.max(0, n - 1)} value={frame ?? n - 1}
-                   onChange={e => { setJugando(false); setFrame(Number(e.target.value)) }}
-                   className="flex-1 min-w-[160px] accent-cabrera-burgundy" aria-label="Día" />
-            <span className="text-xs tabular-nums text-muted-foreground w-24 text-right">{frame === null ? `${n} días` : `${frame + 1} / ${n}`}</span>
-            <div className="flex rounded-lg border dark:border-gray-600 overflow-hidden">
-              {VENTANAS.map(v => <button key={v.key} className={seg(ventana === v.key)} onClick={() => setVentana(v.key)}>{v.etiqueta}</button>)}
-            </div>
-            <div className="flex rounded-lg border dark:border-gray-600 overflow-hidden" title="Velocidad">
-              {VELOCIDADES.map(v => <button key={v.ms} className={seg(velocidad === v.ms)} onClick={() => setVelocidad(v.ms)}>{v.t}</button>)}
-            </div>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Durante el play la escala de colores queda fija (el máximo del rango), así un país que se oscurece de verdad vendió más.
-            “Últimos 7 días” suaviza el efecto fin de semana.
-          </p>
         </CardContent>
       </Card>
 
       {/* Matriz */}
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-lg">Matriz por país y producto · {etiquetaMetrica}</CardTitle>
-          <p className="text-sm text-muted-foreground">{etiquetaVentana}{filtro !== 'todos' ? ' · la matriz muestra todos los productos' : ''}</p>
+          <CardTitle className="text-lg">Matriz por país y producto · {metricaSel.etiqueta}</CardTitle>
+          <p className="text-sm text-muted-foreground">{periodo} · {metricaSel.ayuda}</p>
         </CardHeader>
         <CardContent>
-          <MatrizConsumo modelo={modelo} acum={acum} metrica={metrica} oscuro={oscuro} rango={[i0, i1]} />
+          <MatrizConsumo modelo={modelo} metrica={metrica} oscuro={oscuro} rango={[0, n - 1]} filtros={filtros} />
+        </CardContent>
+      </Card>
+
+      {/* Informe */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-lg">Informe: qué nos dice el consumo por zona</CardTitle>
+          <p className="text-sm text-muted-foreground">Calculado sobre el rango completo ({periodo}). Click en una zona para ver sus rubros y platos.</p>
+        </CardHeader>
+        <CardContent>
+          {informe && <InformeConsumo informe={informe} avisos={avisos} periodo={periodo} modelo={modelo} acum={acumTotal} />}
         </CardContent>
       </Card>
 
@@ -337,17 +215,6 @@ export function MapaConsumo() {
         </CardHeader>
         <CardContent>
           <CuadreAlertas data={data} />
-        </CardContent>
-      </Card>
-
-      {/* Informe */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-lg">Informe: qué nos dice el consumo por zona</CardTitle>
-          <p className="text-sm text-muted-foreground">Calculado sobre el rango completo ({periodo}).</p>
-        </CardHeader>
-        <CardContent>
-          {informe && <InformeConsumo informe={informe} avisos={avisos} periodo={periodo} />}
         </CardContent>
       </Card>
 
