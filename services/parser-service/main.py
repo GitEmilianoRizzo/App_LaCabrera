@@ -9,6 +9,7 @@ from typing import List, Optional, Dict, Any
 import uvicorn
 
 from parsers.registry import ParserRegistry
+from auditoria.registro import leer_archivos as auditoria_leer_archivos, catalogo as auditoria_catalogo
 
 
 app = FastAPI(
@@ -193,6 +194,33 @@ async def conciliacion_toast(
         headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
     )
 
+
+
+# ------------------------------------------------------------ Auditoría DDJJ (T-401)
+
+MAX_ARCHIVOS_AUDITORIA = 20
+
+
+@app.get("/auditoria/perfiles")
+async def auditoria_perfiles():
+    """Perfiles de lectura de DDJJ disponibles (formato y franquicias que cubre cada uno)."""
+    return auditoria_catalogo()
+
+
+@app.post("/auditoria/leer")
+async def auditoria_leer(
+    franquicia: str = Form(..., description="Código de dim.Franquicia"),
+    anio: int = Form(...),
+    mes: int = Form(...),
+    archivos: List[UploadFile] = File(...),
+):
+    """Lee los archivos de la DDJJ de una franquicia y devuelve lo declarado por día (sin impuestos)."""
+    if not 1 <= mes <= 12 or not 2000 <= anio <= 2100:
+        raise HTTPException(status_code=400, detail="Período inválido")
+    if len(archivos) > MAX_ARCHIVOS_AUDITORIA:
+        raise HTTPException(status_code=400, detail=f"Como máximo {MAX_ARCHIVOS_AUDITORIA} archivos")
+    leidos = [((a.filename or 'archivo'), await a.read()) for a in archivos]
+    return auditoria_leer_archivos(leidos, franquicia.strip().upper(), anio, mes)
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
