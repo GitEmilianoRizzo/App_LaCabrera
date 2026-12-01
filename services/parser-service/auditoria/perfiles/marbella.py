@@ -16,7 +16,7 @@ from ..lectores import es_xlsx, es_xls, fecha, leer_hojas, normalizar, numero, t
 
 FRANQUICIA = 'MARBELLA_01'
 # Nombre del restaurante (celda "NOMBRE DEL RESTAURANTE") -> código de dim.Franquicia
-RESTAURANTES = {'marbella': 'MARBELLA_01'}
+RESTAURANTES = {'marbella': 'MARBELLA_01', 'malaga': 'MALAGA'}
 
 
 def _importe(valor):
@@ -41,7 +41,7 @@ def _control_total(dias, declarado, etiqueta, lectura):
 class MarbellaDeclaracion(Perfil):
     codigo = 'MARBELLA_DECLARACION'
     descripcion = 'Marbella – Declaración de Ventas (bloque "Detalle diario", Total sin IVA)'
-    franquicias = (FRANQUICIA,)
+    franquicias = ('MARBELLA_01', 'MALAGA')
 
     def reconoce(self, nombre, contenido):
         if not es_xlsx(contenido):
