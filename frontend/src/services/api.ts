@@ -35,6 +35,7 @@ import type {
   IngestFileDto,
   IngestBatchResult,
 } from '@/types/conexiones'
+import type { AuditoriaResultado, AuditoriaResumen } from '@/types/auditoria'
 import type {
   AuthResponse,
   LoginRequest,
@@ -749,3 +750,45 @@ export const consumoApi = {
     return response.data
   },
 }
+
+// ------------------------------------------------------------ Auditoría DDJJ (T-401)
+export const auditoriaApi = {
+  async comparar(franquiciaId: number, anio: number, mes: number, toleranciaPct: number, archivos: File[]): Promise<AuditoriaResultado> {
+    const formData = new FormData()
+    formData.append('franquiciaId', String(franquiciaId))
+    formData.append('anio', String(anio))
+    formData.append('mes', String(mes))
+    formData.append('toleranciaPct', String(toleranciaPct))
+    archivos.forEach(a => formData.append('archivos', a))
+    const response = await apiClient.post<AuditoriaResultado>('/auditoria-ddjj/comparar', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 300000,
+    })
+    return response.data
+  },
+
+  async listar(franquiciaId?: number): Promise<AuditoriaResumen[]> {
+    const response = await apiClient.get<AuditoriaResumen[]>('/auditoria-ddjj', { params: franquiciaId ? { franquiciaId } : {} })
+    return response.data
+  },
+
+  async obtener(id: number): Promise<AuditoriaResultado> {
+    const response = await apiClient.get<AuditoriaResultado>(`/auditoria-ddjj/${id}`)
+    return response.data
+  },
+
+  async descargarExcel(id: number): Promise<void> {
+    const response = await apiClient.get<Blob>(`/auditoria-ddjj/${id}/excel`, { responseType: 'blob' })
+    const disposition = String(response.headers['content-disposition'] ?? '')
+    const nombre = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? `Auditoria_DDJJ_${id}.xlsx`
+    const url = URL.createObjectURL(response.data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = nombre
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  },
+}
+

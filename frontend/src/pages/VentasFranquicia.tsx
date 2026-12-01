@@ -16,6 +16,7 @@ import {
   useVentasPorHora,
 } from '@/hooks/useDashboard'
 import { transaccionesApi, dashboardApiV2 } from '@/services/api'
+import { AuditoriaDDJJ } from '@/components/auditoria/AuditoriaDDJJ'
 import type { Transaccion, VentasPorProductoConPeso } from '@/types/dashboard'
 
 // Tipo de moneda para visualización
@@ -52,6 +53,7 @@ export function VentasFranquicia() {
   const [fechaDesde, setFechaDesde] = useState(defaultDates.fechaDesde)
   const [fechaHasta, setFechaHasta] = useState(defaultDates.fechaHasta)
   const [selectedFranquiciaId, setSelectedFranquiciaId] = useState<number | null>(null)
+  const [solapa, setSolapa] = useState<'ventas' | 'auditoria'>('ventas')
   const [currencyMode, setCurrencyMode] = useState<CurrencyMode>('USD')
   const [selectedMetric, setSelectedMetric] = useState<string>('venta_neta')
   const [selectedTipoPlato, setSelectedTipoPlato] = useState<string | null>(null)
@@ -376,7 +378,7 @@ export function VentasFranquicia() {
     setSelectedHour(hour)
   }
 
-  if (loading && selectedFranquiciaId) {
+  if (loading && selectedFranquiciaId && solapa === 'ventas') {
     return <LoadingPage />
   }
 
@@ -395,6 +397,24 @@ export function VentasFranquicia() {
         <p className="text-muted-foreground">
           Vista detallada de una franquicia individual
         </p>
+      </div>
+
+      {/* Solapas */}
+      <div className="flex gap-1 border-b border-gray-200 dark:border-gray-700">
+        {([['ventas', 'Ventas'], ['auditoria', 'Auditoría DDJJ']] as const).map(([clave, etiqueta]) => (
+          <button
+            key={clave}
+            type="button"
+            onClick={() => setSolapa(clave)}
+            className={`px-4 py-2 text-sm font-medium -mb-px border-b-2 ${
+              solapa === clave
+                ? 'border-cabrera-burgundy text-cabrera-burgundy dark:text-cabrera-gold dark:border-cabrera-gold'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {etiqueta}
+          </button>
+        ))}
       </div>
 
       {/* Filtros y Selector de Franquicia */}
@@ -493,6 +513,7 @@ export function VentasFranquicia() {
               )}
             </div>
 
+            {solapa === 'ventas' && (<>
             {/* Separador */}
             <div className="h-8 w-px bg-gray-300 dark:bg-gray-600" />
 
@@ -554,10 +575,12 @@ export function VentasFranquicia() {
                 </button>
               </div>
             </div>
+            </>)}
           </div>
         </CardContent>
       </Card>
 
+      {solapa === 'ventas' && (<>
       {/* Mensaje si no hay franquicia seleccionada */}
       {!selectedFranquiciaId ? (
         <Card>
@@ -1208,6 +1231,11 @@ export function VentasFranquicia() {
             </div>
           </div>
         </div>
+      )}
+      </>)}
+
+      {solapa === 'auditoria' && (
+        <AuditoriaDDJJ franquicia={franquiciasList.find(f => f.id === selectedFranquiciaId) ?? null} />
       )}
     </div>
   )

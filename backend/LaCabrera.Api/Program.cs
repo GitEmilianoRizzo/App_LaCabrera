@@ -79,6 +79,11 @@ builder.Services.AddHttpClient<ITxtParserService, TxtParserService>(client =>
 });
 
 // Exchange Rate Services (Tipo de Cambio)
+// Auditoría DDJJ (T-401): el parser lee los archivos; timeout amplio por los PDF largos
+builder.Services.AddHttpClient<LaCabrera.Api.Services.Auditoria.IAuditoriaDDJJService, LaCabrera.Api.Services.Auditoria.AuditoriaDDJJService>(client =>
+{
+    client.Timeout = TimeSpan.FromMinutes(5);
+});
 builder.Services.AddHttpClient<BcraExchangeRateProvider>();
 builder.Services.AddHttpClient<ExchangeRateHostProvider>();
 builder.Services.AddHttpClient<DolarApiProvider>();
