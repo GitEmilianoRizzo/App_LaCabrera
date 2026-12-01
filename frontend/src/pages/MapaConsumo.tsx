@@ -325,7 +325,7 @@ export function MapaConsumo() {
           <p className="text-sm text-muted-foreground">{etiquetaVentana}{filtro !== 'todos' ? ' · la matriz muestra todos los productos' : ''}</p>
         </CardHeader>
         <CardContent>
-          <MatrizConsumo modelo={modelo} acum={acum} metrica={metrica} oscuro={oscuro} />
+          <MatrizConsumo modelo={modelo} acum={acum} metrica={metrica} oscuro={oscuro} rango={[i0, i1]} />
         </CardContent>
       </Card>
 

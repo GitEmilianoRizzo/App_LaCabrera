@@ -741,6 +741,14 @@ export const authApi = {
 
 // Mapa de consumo: productos canónicos por día, franquicia y producto
 export const consumoApi = {
+  async getConsumoPlatos(params: { fechaDesde: string; fechaHasta: string; franquiciaIds: number[] }): Promise<import('@/types/consumo').ConsumoPlatosResponse> {
+    const response = await apiClient.get('/dashboard/consumo-productos/platos', {
+      params: { fechaDesde: params.fechaDesde, fechaHasta: params.fechaHasta, franquiciaIds: params.franquiciaIds.join(',') },
+      timeout: 180000,
+    })
+    return response.data
+  },
+
   async getConsumoProductos(params: { fechaDesde?: string; fechaHasta?: string; franquiciaId?: number }): Promise<import('@/types/consumo').ConsumoProductosResponse> {
     const response = await apiClient.get('/dashboard/consumo-productos', { params, timeout: 180000 })
     return response.data

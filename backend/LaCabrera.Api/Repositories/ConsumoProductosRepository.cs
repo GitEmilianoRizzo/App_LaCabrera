@@ -7,7 +7,7 @@ namespace LaCabrera.Api.Repositories;
 public interface IConsumoProductosRepository
 {
     Task<DateTime?> GetFechaMaximaAsync();
-    Task<ConsumoDatosCrudos> GetDatosAsync(DateTime desde, DateTime hasta, int? franquiciaId);
+    Task<ConsumoDatosCrudos> GetDatosAsync(DateTime desde, DateTime hasta, int? franquiciaId, IReadOnlyCollection<int>? franquiciaIds = null);
 }
 
 public class ConsumoProductosRepository : IConsumoProductosRepository
@@ -22,10 +22,12 @@ public class ConsumoProductosRepository : IConsumoProductosRepository
         return await cn.ExecuteScalarAsync<DateTime?>("SELECT MAX(FechaNegocio) FROM fact.VentaTicket WHERE EstaAnulado = 0");
     }
 
-    public async Task<ConsumoDatosCrudos> GetDatosAsync(DateTime desde, DateTime hasta, int? franquiciaId)
+    public async Task<ConsumoDatosCrudos> GetDatosAsync(DateTime desde, DateTime hasta, int? franquiciaId, IReadOnlyCollection<int>? franquiciaIds = null)
     {
         using var cn = _connectionFactory.CreateConnection();
-        var p = new { Desde = desde.Date, Hasta = hasta.Date, FranquiciaId = franquiciaId };
+        // franquiciaIds: varias franquicias (p. ej. las de un país); vacío o null = todas
+        var ids = franquiciaIds?.Distinct().ToArray() ?? Array.Empty<int>();
+        var p = new { Desde = desde.Date, Hasta = hasta.Date, FranquiciaId = franquiciaId, Todas = ids.Length == 0 ? 1 : 0, Ids = ids.Length == 0 ? new[] { -1 } : ids };
 
         // Líneas agrupadas por franquicia, día y nombre del POS. Importe = neto sin impuesto de la línea (cuando el POS lo
         // informa); el servicio después escala estas líneas al neto del ticket para usar la misma venta que el Dashboard.
@@ -42,6 +44,7 @@ public class ConsumoProductosRepository : IConsumoProductosRepository
             WHERE t.EstaAnulado = 0 AND ISNULL(d.EstaAnulado, 0) = 0
               AND t.FechaNegocio BETWEEN @Desde AND @Hasta
               AND (@FranquiciaId IS NULL OR t.FranquiciaId = @FranquiciaId)
+              AND (@Todas = 1 OR t.FranquiciaId IN @Ids)
             GROUP BY t.FranquiciaId, t.FechaNegocio, ISNULL(d.NombreProducto, ''), ISNULL(d.CategoriaProducto, ''), ISNULL(d.FamiliaProducto, '')";
 
         // Día por franquicia: venta neta con la definición del Dashboard (sin impuestos ni servicio) y cotizaciones del día.
@@ -62,6 +65,7 @@ public class ConsumoProductosRepository : IConsumoProductosRepository
             WHERE t.EstaAnulado = 0
               AND t.FechaNegocio BETWEEN @Desde AND @Hasta
               AND (@FranquiciaId IS NULL OR t.FranquiciaId = @FranquiciaId)
+              AND (@Todas = 1 OR t.FranquiciaId IN @Ids)
             GROUP BY t.FranquiciaId, t.FechaNegocio";
 
         const string sqlFranquicias = @"
@@ -71,7 +75,8 @@ public class ConsumoProductosRepository : IConsumoProductosRepository
             JOIN dim.Moneda m ON m.MonedaId = f.MonedaId
             WHERE EXISTS (SELECT 1 FROM fact.VentaTicket t WHERE t.FranquiciaId = f.FranquiciaId
                           AND t.FechaNegocio BETWEEN @Desde AND @Hasta)
-              AND (@FranquiciaId IS NULL OR f.FranquiciaId = @FranquiciaId)";
+              AND (@FranquiciaId IS NULL OR f.FranquiciaId = @FranquiciaId)
+              AND (@Todas = 1 OR f.FranquiciaId IN @Ids)";
 
         var lineas = (await cn.QueryAsync<ConsumoLineaCruda>(sqlLineas, p, commandTimeout: 180)).ToList();
         var dias = (await cn.QueryAsync<ConsumoDiaCrudo>(sqlDias, p, commandTimeout: 180)).ToList();

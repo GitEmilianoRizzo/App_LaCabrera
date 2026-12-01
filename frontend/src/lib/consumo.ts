@@ -223,6 +223,28 @@ export function acumular(m: Modelo, i0: number, i1: number): AcumZona[] {
   return out
 }
 
+/** Acumula las fechas [i0, i1] por franquicia (la clave es el índice de franquicia de data.franquicias). */
+export function acumularPorFranquicia(m: Modelo, i0: number, i1: number): AcumZona[] {
+  const out: AcumZona[] = m.data.franquicias.map(() => ({
+    cubiertos: 0, tickets: 0, ventaUsd: 0, ventaArs: 0, dias: new Set(), franquicias: new Set(), prod: new Float64Array(m.nProd * NC),
+  }))
+  for (let i = Math.max(0, i0); i <= Math.min(m.data.fechas.length - 1, i1); i++) {
+    for (const d of m.diasPorFecha[i]) {
+      const a = out[d[1]]
+      if (!a) continue
+      a.tickets += d[2]; a.cubiertos += d[3]; a.ventaUsd += d[4]; a.ventaArs += d[5]
+      a.dias.add(i); a.franquicias.add(d[1])
+    }
+    for (const r of m.filasPorFecha[i]) {
+      const a = out[r[1]]
+      if (!a) continue
+      const p = a.prod, o = r[2] * NC
+      p[o + U] += r[3]; p[o + EQ] += r[4]; p[o + KG] += r[5]; p[o + USD] += r[6]; p[o + ARS] += r[7]; p[o + CANT] += r[8] ?? 0
+    }
+  }
+  return out
+}
+
 export function productosDelFiltro(m: Modelo, filtro: FiltroProducto): number[] {
   const ps = m.data.productos
   if (filtro === 'todos') return ps.map((_, i) => i)
