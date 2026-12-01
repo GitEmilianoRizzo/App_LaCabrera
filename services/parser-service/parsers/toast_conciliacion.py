@@ -104,6 +104,7 @@ def armar_excel(data: Dict[str, Any], csv_zip_content: Optional[bytes]) -> bytes
     for clave, etiqueta in etiquetas:
         declarado = toast['totales'].get(clave)
         _fila_control(ws, etiqueta, html[clave], declarado, MONEDA)
+    ajustes = (header.get('validation') or {}).get('refund_adjustments') or []
     _fila_control(ws, 'Órdenes', len(tickets),
                   sum(d['orders'] for d in toast['por_dia'].values()) if toast['por_dia'] else None, '0')
     _fila_control(ws, 'Cubiertos', sum(t.get('covers') or 0 for t in tickets),
@@ -113,6 +114,10 @@ def armar_excel(data: Dict[str, Any], csv_zip_content: Optional[bytes]) -> bytes
     rango = header.get('date_range', {})
     ws.append(['Período (días de negocio)', f"{rango.get('from')} a {rango.get('to')}"])
     ws.append(['Venta neta que muestra la plataforma', 'Net sales (sin impuestos, servicio ni propina)'])
+    for a in ajustes:
+        ws.append([f"Devoluciones Toast {a['business_date']}", a['net_amount'],
+                   f"línea negativa en la orden {a.get('order_number')}: Toast resta las devoluciones el día en que se hacen "
+                   "y el Order Details no las trae"])
     _anchos(ws, [38, 22, 22, 16, 12])
 
     # Por día

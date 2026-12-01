@@ -123,3 +123,62 @@ def test_orden_despues_de_medianoche_es_del_dia_anterior():
     data = ToastCombinedParser().parse(html, 'toast_order_details_Sunny.html', zip_sales_summary()).data
     assert data['tickets'][0]['business_date'] == '2026-10-10'
     assert data['tickets'][0]['opened_at'] == '2026-10-11T00:18:00'
+
+
+def zip_con_devolucion(devolucion, con_impuesto, ordenes=1, cubiertos=4, sales_by_day_net=None):
+    """Sales Summary de un día con una devolución: Toast la resta del Net sales de ese día."""
+    neto = round(NETO - devolucion, 2)
+    dia_neto = neto if sales_by_day_net is None else sales_by_day_net
+    impuestos = round(IMPUESTOS - (con_impuesto - devolucion), 2)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as zf:
+        zf.writestr('Net sales summary.csv', 'Gross sales,Sales discounts,Sales refunds,Net sales\n'
+                    f'{NETO + 7},-7.00,-{devolucion},{neto}\n')
+        zf.writestr('Revenue summary.csv', 'Net sales,Gratuity,Tax amount,Tips,Total\n'
+                    f'{neto},{SERVICIO},{impuestos},{PROPINA},{neto + SERVICIO + impuestos + PROPINA}\n')
+        zf.writestr('Sales by day.csv', 'yyyyMMdd,Net sales,Total orders,Total guests\n'
+                    f'20261010,{dia_neto},{ordenes},{cubiertos}\n')
+        zf.writestr('Payments summary.csv', 'Payment type,Payment sub type,Count,Amount,Refunds,Total\n'
+                    f'Total,,1,0,-{con_impuesto},0\n')
+    return buffer.getvalue()
+
+
+def parsear_con(zip_bytes):
+    resultado = ToastCombinedParser().parse(HTML, 'toast_order_details_Sunny.html', zip_bytes)
+    assert resultado.success, resultado.error
+    return resultado.data
+
+
+def test_devolucion_va_como_linea_negativa_sin_ticket_nuevo():
+    data = parsear_con(zip_con_devolucion(20.00, 21.60))
+    v = data['batch_header']['validation']
+    assert v['status'] == 'VALIDATED'
+    assert len(data['tickets']) == 1  # no se crea un ticket nuevo: el conteo de tickets no cambia
+    t = data['tickets'][0]
+    linea = [i for i in t['items'] if i.get('is_refund_adjustment')]
+    assert len(linea) == 1 and linea[0]['net_amount'] == -20.0 and linea[0]['tax_amount'] == -1.6
+    assert t['amounts']['net_amount'] == NETO - 20.0
+    assert t['covers'] == 4
+    assert v['refund_adjustments'] == [{'business_date': '2026-10-10', 'net_amount': -20.0, 'tax_amount': -1.6, 'order_number': '101'}]
+    assert v['comparisons']['net_sales']['difference'] == 0 and v['comparisons']['tax']['difference'] == 0
+
+
+def test_sin_devoluciones_no_hay_ajuste():
+    data = parsear()
+    assert not data['batch_header']['validation'].get('refund_adjustments')
+
+
+def test_si_faltan_ordenes_no_se_ajusta():
+    # Mismo neto de menos que la devolución, pero Toast cuenta 2 órdenes: falta una orden en el HTML
+    data = parsear_con(zip_con_devolucion(20.00, 21.60, ordenes=2))
+    assert not data['batch_header']['validation']['refund_adjustments']
+    assert not [i for i in data['tickets'][0]['items'] if i.get('is_refund_adjustment')]
+    assert data['batch_header']['validation']['status'] == 'MISMATCH'
+
+
+def test_si_la_diferencia_no_es_la_devolucion_no_se_ajusta():
+    # Toast dice que devolvieron 20 pero el día difiere en 50: hay otra causa y no se tapa
+    data = parsear_con(zip_con_devolucion(20.00, 21.60, sales_by_day_net=NETO - 50))
+    assert not data['batch_header']['validation']['refund_adjustments']
+    assert not [i for i in data['tickets'][0]['items'] if i.get('is_refund_adjustment')]
+    assert data['batch_header']['validation']['status'] == 'MISMATCH'
