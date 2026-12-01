@@ -8,6 +8,8 @@ public interface IConsumoProductosRepository
 {
     Task<DateTime?> GetFechaMaximaAsync();
     Task<ConsumoDatosCrudos> GetDatosAsync(DateTime desde, DateTime hasta, int? franquiciaId, IReadOnlyCollection<int>? franquiciaIds = null);
+    /// <summary>Por nombre del POS (en mayúsculas y sin espacios en los bordes): cubiertos y tickets de las mesas que lo pidieron.</summary>
+    Task<IReadOnlyList<ConsumoCubiertosNombre>> GetCubiertosPorNombreAsync(DateTime desde, DateTime hasta, IReadOnlyCollection<int> franquiciaIds);
 }
 
 public class ConsumoProductosRepository : IConsumoProductosRepository
@@ -82,5 +84,25 @@ public class ConsumoProductosRepository : IConsumoProductosRepository
         var dias = (await cn.QueryAsync<ConsumoDiaCrudo>(sqlDias, p, commandTimeout: 180)).ToList();
         var franquicias = (await cn.QueryAsync<ConsumoFranquiciaCruda>(sqlFranquicias, p)).ToList();
         return new ConsumoDatosCrudos(lineas, dias, franquicias);
+    }
+
+    public async Task<IReadOnlyList<ConsumoCubiertosNombre>> GetCubiertosPorNombreAsync(DateTime desde, DateTime hasta, IReadOnlyCollection<int> franquiciaIds)
+    {
+        using var cn = _connectionFactory.CreateConnection();
+        // Cada ticket cuenta una vez por nombre, aunque tenga varias líneas del mismo plato
+        const string sql = @"
+            SELECT x.Nombre, SUM(ISNULL(t.CantidadCubiertos, 0)) AS Cubiertos, COUNT(*) AS Tickets
+            FROM (
+                SELECT DISTINCT d.VentaTicketId, UPPER(LTRIM(RTRIM(ISNULL(d.NombreProducto, '')))) AS Nombre
+                FROM fact.VentaTicketDetalle d
+                JOIN fact.VentaTicket t0 ON t0.VentaTicketId = d.VentaTicketId
+                WHERE t0.EstaAnulado = 0 AND ISNULL(d.EstaAnulado, 0) = 0
+                  AND t0.FechaNegocio BETWEEN @Desde AND @Hasta AND t0.FranquiciaId IN @Ids
+            ) x
+            JOIN fact.VentaTicket t ON t.VentaTicketId = x.VentaTicketId
+            GROUP BY x.Nombre";
+        var filas = await cn.QueryAsync<ConsumoCubiertosNombre>(sql,
+            new { Desde = desde.Date, Hasta = hasta.Date, Ids = franquiciaIds.Distinct().ToArray() }, commandTimeout: 180);
+        return filas.ToList();
     }
 }

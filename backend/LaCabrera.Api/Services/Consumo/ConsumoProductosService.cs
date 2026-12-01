@@ -41,6 +41,13 @@ public class ConsumoFranquiciaCruda
     public decimal? Longitud { get; set; }
 }
 
+public class ConsumoCubiertosNombre
+{
+    public string Nombre { get; set; } = "";
+    public decimal Cubiertos { get; set; }
+    public int Tickets { get; set; }
+}
+
 public record ConsumoDatosCrudos(
     IReadOnlyList<ConsumoLineaCruda> Lineas, IReadOnlyList<ConsumoDiaCrudo> Dias, IReadOnlyList<ConsumoFranquiciaCruda> Franquicias);
 
@@ -73,9 +80,13 @@ public record ConsumoProductosDto(
 /// pedidas. Mismas columnas que las filas de la matriz: unidades cobradas, equivalentes, kg, USD, ARS y cantidad POS.
 /// </summary>
 public record ConsumoPlatoDto(string Nombre, string Rubro, string Producto, int Franquicias,
-    decimal Unidades, decimal Equivalentes, decimal Kg, decimal Usd, decimal Ars, decimal Cantidad);
+    decimal Unidades, decimal Equivalentes, decimal Kg, decimal Usd, decimal Ars, decimal Cantidad,
+    decimal? Cubiertos = null, int? Tickets = null);
 
-public record ConsumoPlatosDto(string Desde, string Hasta, IReadOnlyList<int> FranquiciaIds, IReadOnlyList<ConsumoPlatoDto> Platos);
+/// <summary>Cubiertos y tickets del conjunto de franquicias y rango pedidos (denominador de "por cubierto").</summary>
+
+public record ConsumoPlatosDto(string Desde, string Hasta, IReadOnlyList<int> FranquiciaIds, IReadOnlyList<ConsumoPlatoDto> Platos,
+    decimal CubiertosTotales = 0, int TicketsTotales = 0);
 
 public interface IConsumoProductosService
 {
@@ -109,7 +120,15 @@ public class ConsumoProductosService : IConsumoProductosService
         var (d, h) = desde.Date <= hasta.Date ? (desde.Date, hasta.Date) : (hasta.Date, desde.Date);
         if ((h - d).TotalDays >= DiasMaximos) d = h.AddDays(-(DiasMaximos - 1));
         var crudos = await _repo.GetDatosAsync(d, h, null, franquiciaIds);
-        return ConsumoProductosAgregador.AgregarPlatos(crudos, d, h, franquiciaIds);
+        var r = ConsumoProductosAgregador.AgregarPlatos(crudos, d, h, franquiciaIds);
+        // Cubiertos de las mesas que pidieron cada plato (un ticket cuenta una vez por plato)
+        var cub = (await _repo.GetCubiertosPorNombreAsync(d, h, franquiciaIds))
+            .GroupBy(c => ConsumoProductosAgregador.ClavePlato(c.Nombre))
+            .ToDictionary(g => g.Key, g => (Cub: g.Sum(x => x.Cubiertos), Tk: g.Sum(x => x.Tickets)));
+        var platos = r.Platos.Select(p => cub.TryGetValue(ConsumoProductosAgregador.ClavePlato(p.Nombre), out var c)
+            ? p with { Cubiertos = c.Cub, Tickets = c.Tk } : p).ToList();
+        var dias = crudos.Dias.Where(x => x.FechaNegocio.Date >= d && x.FechaNegocio.Date <= h).ToList();
+        return r with { Platos = platos, CubiertosTotales = dias.Sum(x => x.Cubiertos), TicketsTotales = dias.Sum(x => x.Tickets) };
     }
 }
 
@@ -258,6 +277,10 @@ public static class ConsumoProductosAgregador
     /// (líneas escaladas al neto del ticket, cotización del día), de unidades y de rubros de control. La diferencia entre
     /// las líneas y el neto de los tickets va a un plato "Ajuste a tickets", así la suma de los platos da la venta.
     /// </summary>
+    /// <summary>Clave de un plato: el nombre del POS en mayúsculas, con los espacios normalizados.</summary>
+    public static string ClavePlato(string nombre) =>
+        string.Join(' ', (nombre ?? "").Trim().ToUpperInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
     public static ConsumoPlatosDto AgregarPlatos(ConsumoDatosCrudos crudos, DateTime desde, DateTime hasta, IReadOnlyCollection<int> franquiciaIds)
     {
         var dias = crudos.Dias.ToDictionary(x => (x.FranquiciaId, x.FechaNegocio.Date));
@@ -276,7 +299,7 @@ public static class ConsumoProductosAgregador
 
         void Sumar(string nombre, string rubro, string producto, int fr, decimal u, decimal eq, decimal kg, decimal usd, decimal ars, decimal cant)
         {
-            var clave = string.Join(' ', nombre.Trim().ToUpperInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+            var clave = ClavePlato(nombre);
             if (!acum.TryGetValue((clave, rubro, producto), out var a))
                 acum[(clave, rubro, producto)] = a = (nombre.Trim(), new HashSet<int>(), new decimal[6]);
             a.Frs.Add(fr);
