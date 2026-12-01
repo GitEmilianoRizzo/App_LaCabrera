@@ -30,7 +30,12 @@ interface ValidacionToast {
   html_tickets_count: number
   differences?: { metric: string; html: number; csv: number; difference: number }[]
   orders_warning?: string
+  // Devoluciones del Sales Summary cargadas como línea negativa en una orden del día (el usuario las tiene que aceptar)
+  refund_adjustments?: { business_date: string; net_amount: number; tax_amount: number; order_number: string }[]
 }
+
+const validacionDe = (r: ParseFileResult) =>
+  (r.data as { batch_header?: { validation?: ValidacionToast } } | null)?.batch_header?.validation
 
 interface TxtParserUploadModalProps {
   open: boolean
@@ -68,6 +73,7 @@ export function TxtParserUploadModal({ open, onOpenChange, nodo, onComplete }: T
   const [error, setError] = useState<string | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [descargandoConciliacion, setDescargandoConciliacion] = useState(false)
+  const [aceptaDevoluciones, setAceptaDevoluciones] = useState(false)
 
   const handleReset = useCallback(() => {
     setState('upload')
@@ -75,6 +81,7 @@ export function TxtParserUploadModal({ open, onOpenChange, nodo, onComplete }: T
     setParseResult(null)
     setIngestResult(null)
     setError(null)
+    setAceptaDevoluciones(false)
   }, [])
 
   const handleClose = useCallback(() => {
@@ -141,6 +148,7 @@ export function TxtParserUploadModal({ open, onOpenChange, nodo, onComplete }: T
         const result = await conexionesApi.parseTxtFiles(nodo.nodo_conexion_id, files)
         setParseResult(result)
       }
+      setAceptaDevoluciones(false)
       setState('preview')
     } catch (err) {
       console.error('Parse error:', err)
@@ -151,6 +159,10 @@ export function TxtParserUploadModal({ open, onOpenChange, nodo, onComplete }: T
 
   // Par HTML + ZIP de Toast: permite bajar el Excel de conciliación antes de confirmar la carga
   const toastPair = detectToastCombinedPair(files)
+
+  // Devoluciones de Toast que el parser agregó para cerrar contra el Sales Summary: sin el tilde no se carga
+  const devoluciones = (parseResult?.results ?? []).flatMap(r => (r.success && validacionDe(r)?.refund_adjustments) || [])
+  const faltaAceptarDevoluciones = devoluciones.length > 0 && !aceptaDevoluciones
 
   const handleDescargarConciliacion = useCallback(async () => {
     const par = detectToastCombinedPair(files)
@@ -309,7 +321,7 @@ export function TxtParserUploadModal({ open, onOpenChange, nodo, onComplete }: T
         {state === 'preview' && parseResult && (
           <div className="space-y-4">
             {parseResult.results.map(r => {
-              const validacion = (r.data as { batch_header?: { validation?: ValidacionToast } } | null)?.batch_header?.validation
+              const validacion = validacionDe(r)
               if (!validacion) return null
               const ok = validacion.status === 'VALIDATED'
               return (
@@ -319,7 +331,7 @@ export function TxtParserUploadModal({ open, onOpenChange, nodo, onComplete }: T
                 >
                   <div className="font-medium">
                     {ok
-                      ? `Cierra contra el Sales Summary: ${validacion.html_tickets_count} órdenes, neto, servicio, impuestos y propinas.`
+                      ? `Cierra contra el Sales Summary: ${validacion.html_tickets_count} órdenes, neto, servicio, impuestos y propinas${validacion.refund_adjustments?.length ? ', con las devoluciones de abajo' : ''}.`
                       : 'No cierra contra el Sales Summary. Revisá el Excel de conciliación antes de cargar.'}
                   </div>
                   {!ok && (
@@ -335,6 +347,33 @@ export function TxtParserUploadModal({ open, onOpenChange, nodo, onComplete }: T
                 </div>
               )
             })}
+            {devoluciones.length > 0 && (
+              <div className="p-3 rounded-lg text-sm border bg-amber-50 border-amber-300 text-amber-900">
+                <div className="font-medium">Toast tiene devoluciones que el Order Details no trae</div>
+                <p className="mt-1 text-xs">
+                  Toast las resta de la venta el día en que se hicieron. Para que cada día cierre contra el Sales Summary,
+                  se cargan como una línea negativa "Devoluciones Toast" en la orden de mayor venta de ese día
+                  (no suma tickets ni cubiertos):
+                </p>
+                <ul className="mt-1 list-disc pl-5 text-xs">
+                  {devoluciones.map(d => (
+                    <li key={d.business_date}>
+                      {d.business_date.split('-').reverse().join('/')}: {d.net_amount.toLocaleString('es-AR', { minimumFractionDigits: 2 })} de venta neta
+                      {' '}({d.tax_amount.toLocaleString('es-AR', { minimumFractionDigits: 2 })} de impuesto) en la orden {d.order_number}
+                    </li>
+                  ))}
+                </ul>
+                <label className="mt-2 flex items-center gap-2 font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4"
+                    checked={aceptaDevoluciones}
+                    onChange={e => setAceptaDevoluciones(e.target.checked)}
+                  />
+                  Acepto cargar estas devoluciones
+                </label>
+              </div>
+            )}
             {/* Summary */}
             <div className="flex gap-4 p-4 bg-gray-50 rounded-lg">
               <div className="flex-1 text-center">
@@ -474,7 +513,8 @@ export function TxtParserUploadModal({ open, onOpenChange, nodo, onComplete }: T
               )}
               <Button
                 onClick={handleIngest}
-                disabled={parseResult?.successful === 0}
+                disabled={parseResult?.successful === 0 || faltaAceptarDevoluciones}
+                title={faltaAceptarDevoluciones ? 'Tildá "Acepto cargar estas devoluciones" para confirmar' : undefined}
                 className="gap-2"
               >
                 <Database className="h-4 w-4" />

@@ -75,7 +75,6 @@ class ToastCombinedParserImpl(BaseParser):
                     # Devoluciones: Toast las resta del Net sales el día en que se hacen y el Order Details no las
                     # trae como venta negativa. Si son la única diferencia, se agrega un ticket de ajuste por día.
                     refund_adjustments = self._refund_adjustments(filtered_tickets, csv_result)
-                    filtered_tickets = filtered_tickets + refund_adjustments
 
                     # Calculate HTML totals for filtered tickets only
                     html_totals = self._calculate_totals(filtered_tickets)
@@ -84,9 +83,7 @@ class ToastCombinedParserImpl(BaseParser):
                     validation_result = self._validate_against_csv(
                         filtered_tickets, html_totals, csv_totals
                     )
-                    validation_result['refund_adjustments'] = [
-                        {'business_date': t['business_date'], 'net_amount': t['amounts']['net_amount'],
-                         'tax_amount': t['amounts']['tax_amount']} for t in refund_adjustments]
+                    validation_result['refund_adjustments'] = refund_adjustments
 
                     tickets = filtered_tickets
             else:
@@ -589,13 +586,15 @@ class ToastCombinedParserImpl(BaseParser):
 
     def _refund_adjustments(self, tickets: List[Dict], csv_result: Dict[str, Any]) -> List[Dict]:
         """
-        Un ticket de ajuste por día con devoluciones, con el neto en negativo, para que la venta de cada día
-        quede igual al "Sales by day" de Toast. Toast resta las devoluciones el día en que se hacen, aunque la
-        orden sea de otro día o de otra semana, y el Order Details no las muestra como venta negativa.
+        Devoluciones de Toast: las resta del Net sales el día en que se hacen (aunque la orden sea de otro día o
+        de otra semana) y el Order Details no las muestra como venta negativa. Para que la venta de cada día quede
+        igual al "Sales by day", se agrega una línea negativa "Devoluciones Toast" en la orden de mayor venta de ese
+        día. No se crea un ticket nuevo, así no cambia la cantidad de tickets ni de cubiertos.
 
-        Solo se agrega si la diferencia se explica entera por las devoluciones: en cada día con diferencia
+        Solo se ajusta si la diferencia se explica entera por las devoluciones: en cada día con diferencia
         coinciden las órdenes y los cubiertos, el HTML vende más que Toast, y la suma de las diferencias es el
-        "Sales refunds" del Net sales summary. Si no, no se ajusta nada y la carga queda en MISMATCH.
+        "Sales refunds" del Net sales summary. Si no, no se toca nada y la carga queda en MISMATCH.
+        Devuelve el detalle de cada ajuste (para que el usuario lo acepte antes de cargar).
         """
         by_day = csv_result.get('by_day') or {}
         refunds = csv_result.get('refunds') or {}
@@ -603,12 +602,16 @@ class ToastCombinedParserImpl(BaseParser):
         if refund_net <= 0 or not by_day:
             return []
 
+        def ticket_net(t):
+            return sum(Decimal(str(i.get('net_amount', 0))) for i in t.get('items', []))
+
         html_day: Dict[str, Dict[str, Any]] = {}
         for t in tickets:
-            d = html_day.setdefault(t['business_date'], {'net': Decimal('0'), 'orders': 0, 'guests': 0})
-            d['net'] += sum(Decimal(str(i.get('net_amount', 0))) for i in t.get('items', []))
+            d = html_day.setdefault(t['business_date'], {'net': Decimal('0'), 'orders': 0, 'guests': 0, 'tickets': []})
+            d['net'] += ticket_net(t)
             d['orders'] += 1
             d['guests'] += t.get('covers') or 0
+            d['tickets'].append(t)
 
         cent = Decimal('0.01')
         diffs: Dict[str, Decimal] = {}
@@ -626,6 +629,14 @@ class ToastCombinedParserImpl(BaseParser):
         if not diffs or abs(sum(diffs.values()) - refund_net) > cent:
             return []
 
+        # La orden que recibe el ajuste: la de mayor venta del día, que tiene que poder absorberlo
+        hosts = {}
+        for day, diff in diffs.items():
+            host = max(html_day[day]['tickets'], key=ticket_net)
+            if ticket_net(host) < diff:
+                return []
+            hosts[day] = host
+
         # Impuesto de las devoluciones (Payments summary, con impuesto, menos el neto), repartido por neto
         with_tax = refunds.get('with_tax')
         refund_tax = max(Decimal('0'), Decimal(str(with_tax)) - refund_net) if with_tax is not None else Decimal('0')
@@ -638,47 +649,31 @@ class ToastCombinedParserImpl(BaseParser):
 
         adjustments = []
         for day in days:
-            net, tax = -float(diffs[day]), -float(taxes[day])
-            compact = day.replace('-', '')
+            host, net, tax = hosts[day], diffs[day], taxes[day]
+            host['items'].append({
+                "line_id": f"L{len(host['items']) + 1}",
+                "product_code": "TOAST_REFUNDS",
+                "product_name": "Devoluciones Toast (Sales Summary)",
+                "product_category": "OTHER",
+                "modifiers": None,
+                "quantity": 0,
+                "unit_price": 0.0,
+                "gross_amount": 0.0,
+                "discount_amount": 0.0,
+                "net_amount": -float(net),
+                "tax_amount": -float(tax),
+                "is_refund_adjustment": True
+            })
+            a = host['amounts']
+            a['net_amount'] = round(a['net_amount'] - float(net), 2)
+            a['net_amount_excl_tax'] = round(a['net_amount_excl_tax'] - float(net), 2)
+            a['tax_amount'] = round(a['tax_amount'] - float(tax), 2)
+            a['total_paid_amount'] = round(a['total_paid_amount'] - float(net + tax), 2)
             adjustments.append({
-                "ticket_id": f"REFUNDS_{compact}",
-                "ticket_number": f"DEV-{compact}",
-                "external_order_id": f"REFUNDS_{compact}",
-                "status": "CLOSED",
-                "opened_at": f"{day}T23:59:00",
-                "closed_at": None,
-                "business_date": day,
-                "meal_period": None,
-                "table": None,
-                "waiter": None,
-                "covers": 0,
-                "currency": "USD",
-                "is_refund_adjustment": True,
-                "amounts": {
-                    "gross_amount": 0.0,
-                    "discount_amount": 0.0,
-                    "net_amount": net,
-                    "net_amount_excl_tax": net,
-                    "tax_amount": tax,
-                    "service_charge_amount": 0.0,
-                    "tip_amount": 0.0,
-                    "total_paid_amount": net + tax
-                },
-                "items": [{
-                    "line_id": "L1",
-                    "product_code": "TOAST_REFUNDS",
-                    "product_name": "Devoluciones Toast (Sales Summary)",
-                    "product_category": "OTHER",
-                    "modifiers": None,
-                    "quantity": 0,
-                    "unit_price": 0.0,
-                    "gross_amount": 0.0,
-                    "discount_amount": 0.0,
-                    "net_amount": net,
-                    "tax_amount": tax
-                }],
-                "service_charges": [],
-                "payment_methods": []
+                'business_date': day,
+                'net_amount': -float(net),
+                'tax_amount': -float(tax),
+                'order_number': host.get('ticket_number'),
             })
         return adjustments
 
@@ -695,7 +690,7 @@ class ToastCombinedParserImpl(BaseParser):
         validation = {
             'status': 'VALIDATED',
             'csv_source_of_truth': True,
-            'html_tickets_count': len([t for t in tickets if not t.get('is_refund_adjustment')]),
+            'html_tickets_count': len(tickets),
             'csv_orders_count': int(csv_totals.get('orders', 0)),
             'comparisons': {},
             'differences': []

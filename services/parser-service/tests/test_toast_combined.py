@@ -149,35 +149,36 @@ def parsear_con(zip_bytes):
     return resultado.data
 
 
-def test_devolucion_agrega_ajuste_y_cierra_contra_toast():
+def test_devolucion_va_como_linea_negativa_sin_ticket_nuevo():
     data = parsear_con(zip_con_devolucion(20.00, 21.60))
     v = data['batch_header']['validation']
     assert v['status'] == 'VALIDATED'
-    assert v['html_tickets_count'] == 1
-    ajustes = [t for t in data['tickets'] if t.get('is_refund_adjustment')]
-    assert len(ajustes) == 1
-    a = ajustes[0]
-    assert a['business_date'] == '2026-10-10' and a['covers'] == 0 and a['status'] == 'CLOSED'
-    assert a['amounts']['net_amount'] == -20.0 and a['amounts']['net_amount_excl_tax'] == -20.0
-    assert a['amounts']['tax_amount'] == -1.6 and a['amounts']['gross_amount'] == 0.0
-    assert sum(t['amounts']['net_amount'] for t in data['tickets']) == NETO - 20.0
+    assert len(data['tickets']) == 1  # no se crea un ticket nuevo: el conteo de tickets no cambia
+    t = data['tickets'][0]
+    linea = [i for i in t['items'] if i.get('is_refund_adjustment')]
+    assert len(linea) == 1 and linea[0]['net_amount'] == -20.0 and linea[0]['tax_amount'] == -1.6
+    assert t['amounts']['net_amount'] == NETO - 20.0
+    assert t['covers'] == 4
+    assert v['refund_adjustments'] == [{'business_date': '2026-10-10', 'net_amount': -20.0, 'tax_amount': -1.6, 'order_number': '101'}]
     assert v['comparisons']['net_sales']['difference'] == 0 and v['comparisons']['tax']['difference'] == 0
 
 
 def test_sin_devoluciones_no_hay_ajuste():
     data = parsear()
-    assert not [t for t in data['tickets'] if t.get('is_refund_adjustment')]
+    assert not data['batch_header']['validation'].get('refund_adjustments')
 
 
 def test_si_faltan_ordenes_no_se_ajusta():
     # Mismo neto de menos que la devolución, pero Toast cuenta 2 órdenes: falta una orden en el HTML
     data = parsear_con(zip_con_devolucion(20.00, 21.60, ordenes=2))
-    assert not [t for t in data['tickets'] if t.get('is_refund_adjustment')]
+    assert not data['batch_header']['validation']['refund_adjustments']
+    assert not [i for i in data['tickets'][0]['items'] if i.get('is_refund_adjustment')]
     assert data['batch_header']['validation']['status'] == 'MISMATCH'
 
 
 def test_si_la_diferencia_no_es_la_devolucion_no_se_ajusta():
     # Toast dice que devolvieron 20 pero el día difiere en 50: hay otra causa y no se tapa
     data = parsear_con(zip_con_devolucion(20.00, 21.60, sales_by_day_net=NETO - 50))
-    assert not [t for t in data['tickets'] if t.get('is_refund_adjustment')]
+    assert not data['batch_header']['validation']['refund_adjustments']
+    assert not [i for i in data['tickets'][0]['items'] if i.get('is_refund_adjustment')]
     assert data['batch_header']['validation']['status'] == 'MISMATCH'
