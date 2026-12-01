@@ -72,6 +72,11 @@ class ToastCombinedParserImpl(BaseParser):
                     else:
                         filtered_tickets = tickets
 
+                    # Devoluciones: Toast las resta del Net sales el día en que se hacen y el Order Details no las
+                    # trae como venta negativa. Si son la única diferencia, se agrega un ticket de ajuste por día.
+                    refund_adjustments = self._refund_adjustments(filtered_tickets, csv_result)
+                    filtered_tickets = filtered_tickets + refund_adjustments
+
                     # Calculate HTML totals for filtered tickets only
                     html_totals = self._calculate_totals(filtered_tickets)
 
@@ -79,6 +84,9 @@ class ToastCombinedParserImpl(BaseParser):
                     validation_result = self._validate_against_csv(
                         filtered_tickets, html_totals, csv_totals
                     )
+                    validation_result['refund_adjustments'] = [
+                        {'business_date': t['business_date'], 'net_amount': t['amounts']['net_amount'],
+                         'tax_amount': t['amounts']['tax_amount']} for t in refund_adjustments]
 
                     tickets = filtered_tickets
             else:
@@ -179,7 +187,7 @@ class ToastCombinedParserImpl(BaseParser):
             totals['tax'] += sum(Decimal(str(sc.get('tax_amount', 0))) for sc in ticket.get('service_charges') or [])
             totals['gratuity'] += Decimal(str(amounts.get('service_charge_amount', 0)))
             totals['tips'] += Decimal(str(amounts.get('tip_amount', 0)))
-            totals['guests'] += ticket.get('covers', 1)
+            totals['guests'] += ticket.get('covers', 1) or 0
 
         totals['gross_sales'] = totals['net_sales'] + totals['discounts']
 
@@ -500,6 +508,8 @@ class ToastCombinedParserImpl(BaseParser):
 
             date_range = {'from': None, 'to': None}
             daily_data = []
+            by_day: Dict[str, Dict[str, Any]] = {}
+            refunds = {'net': Decimal('0'), 'with_tax': None}
 
             with zipfile.ZipFile(io.BytesIO(zip_content), 'r') as zf:
                 file_list = zf.namelist()
@@ -514,6 +524,7 @@ class ToastCombinedParserImpl(BaseParser):
                             totals['gross_sales'] = Decimal(str(row.get('Gross sales', 0) or 0))
                             totals['discounts'] = abs(Decimal(str(row.get('Sales discounts', 0) or 0)))
                             totals['net_sales'] = Decimal(str(row.get('Net sales', 0) or 0))
+                            refunds['net'] = abs(Decimal(str(row.get('Sales refunds', 0) or 0)))
 
                 # Parse Revenue summary.csv
                 revenue_file = next((f for f in file_list if 'revenue summary' in f.lower()), None)
@@ -538,6 +549,11 @@ class ToastCombinedParserImpl(BaseParser):
                                 # Convert YYYYMMDD to YYYY-MM-DD
                                 formatted_date = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}"
                                 daily_data.append(formatted_date)
+                                by_day[formatted_date] = {
+                                    'net_sales': Decimal(str(row.get('Net sales', 0) or 0)),
+                                    'orders': int(float(row.get('Total orders', 0) or 0)),
+                                    'guests': int(float(row.get('Total guests', 0) or 0)),
+                                }
 
                             totals['orders'] += int(float(row.get('Total orders', 0) or 0))
                             totals['guests'] += int(float(row.get('Total guests', 0) or 0))
@@ -557,10 +573,114 @@ class ToastCombinedParserImpl(BaseParser):
                             if row.get('Revenue center', '').lower() == 'total':
                                 totals['items_count'] = int(float(row.get('Items', 0) or 0))
 
-            return {'success': True, 'totals': totals, 'date_range': date_range}
+                # Payments summary.csv: la fila Total trae las devoluciones con impuesto (negativas)
+                payments_file = next((f for f in file_list if 'payments summary' in f.lower()), None)
+                if payments_file:
+                    with zf.open(payments_file) as f:
+                        reader = csv.DictReader(io.StringIO(f.read().decode('utf-8')))
+                        for row in reader:
+                            if (row.get('Payment type') or '').strip().lower() == 'total':
+                                refunds['with_tax'] = abs(Decimal(str(row.get('Refunds', 0) or 0)))
+
+            return {'success': True, 'totals': totals, 'date_range': date_range, 'by_day': by_day, 'refunds': refunds}
 
         except Exception as e:
             return {'success': False, 'error': str(e)}
+
+    def _refund_adjustments(self, tickets: List[Dict], csv_result: Dict[str, Any]) -> List[Dict]:
+        """
+        Un ticket de ajuste por día con devoluciones, con el neto en negativo, para que la venta de cada día
+        quede igual al "Sales by day" de Toast. Toast resta las devoluciones el día en que se hacen, aunque la
+        orden sea de otro día o de otra semana, y el Order Details no las muestra como venta negativa.
+
+        Solo se agrega si la diferencia se explica entera por las devoluciones: en cada día con diferencia
+        coinciden las órdenes y los cubiertos, el HTML vende más que Toast, y la suma de las diferencias es el
+        "Sales refunds" del Net sales summary. Si no, no se ajusta nada y la carga queda en MISMATCH.
+        """
+        by_day = csv_result.get('by_day') or {}
+        refunds = csv_result.get('refunds') or {}
+        refund_net = Decimal(str(refunds.get('net') or 0))
+        if refund_net <= 0 or not by_day:
+            return []
+
+        html_day: Dict[str, Dict[str, Any]] = {}
+        for t in tickets:
+            d = html_day.setdefault(t['business_date'], {'net': Decimal('0'), 'orders': 0, 'guests': 0})
+            d['net'] += sum(Decimal(str(i.get('net_amount', 0))) for i in t.get('items', []))
+            d['orders'] += 1
+            d['guests'] += t.get('covers') or 0
+
+        cent = Decimal('0.01')
+        diffs: Dict[str, Decimal] = {}
+        for day, toast in by_day.items():
+            h = html_day.get(day)
+            if h is None:
+                continue
+            diff = (h['net'] - toast['net_sales']).quantize(cent, ROUND_HALF_UP)
+            if diff == 0:
+                continue
+            if diff < 0 or h['orders'] != toast['orders'] or h['guests'] != toast['guests']:
+                return []
+            diffs[day] = diff
+
+        if not diffs or abs(sum(diffs.values()) - refund_net) > cent:
+            return []
+
+        # Impuesto de las devoluciones (Payments summary, con impuesto, menos el neto), repartido por neto
+        with_tax = refunds.get('with_tax')
+        refund_tax = max(Decimal('0'), Decimal(str(with_tax)) - refund_net) if with_tax is not None else Decimal('0')
+        days = sorted(diffs)
+        taxes, assigned = {}, Decimal('0')
+        for i, day in enumerate(days):
+            taxes[day] = (refund_tax - assigned if i == len(days) - 1
+                          else (refund_tax * diffs[day] / refund_net).quantize(cent, ROUND_HALF_UP))
+            assigned += taxes[day]
+
+        adjustments = []
+        for day in days:
+            net, tax = -float(diffs[day]), -float(taxes[day])
+            compact = day.replace('-', '')
+            adjustments.append({
+                "ticket_id": f"REFUNDS_{compact}",
+                "ticket_number": f"DEV-{compact}",
+                "external_order_id": f"REFUNDS_{compact}",
+                "status": "CLOSED",
+                "opened_at": f"{day}T23:59:00",
+                "closed_at": None,
+                "business_date": day,
+                "meal_period": None,
+                "table": None,
+                "waiter": None,
+                "covers": 0,
+                "currency": "USD",
+                "is_refund_adjustment": True,
+                "amounts": {
+                    "gross_amount": 0.0,
+                    "discount_amount": 0.0,
+                    "net_amount": net,
+                    "net_amount_excl_tax": net,
+                    "tax_amount": tax,
+                    "service_charge_amount": 0.0,
+                    "tip_amount": 0.0,
+                    "total_paid_amount": net + tax
+                },
+                "items": [{
+                    "line_id": "L1",
+                    "product_code": "TOAST_REFUNDS",
+                    "product_name": "Devoluciones Toast (Sales Summary)",
+                    "product_category": "OTHER",
+                    "modifiers": None,
+                    "quantity": 0,
+                    "unit_price": 0.0,
+                    "gross_amount": 0.0,
+                    "discount_amount": 0.0,
+                    "net_amount": net,
+                    "tax_amount": tax
+                }],
+                "service_charges": [],
+                "payment_methods": []
+            })
+        return adjustments
 
     def _validate_against_csv(
         self,
@@ -575,7 +695,7 @@ class ToastCombinedParserImpl(BaseParser):
         validation = {
             'status': 'VALIDATED',
             'csv_source_of_truth': True,
-            'html_tickets_count': len(tickets),
+            'html_tickets_count': len([t for t in tickets if not t.get('is_refund_adjustment')]),
             'csv_orders_count': int(csv_totals.get('orders', 0)),
             'comparisons': {},
             'differences': []
@@ -611,10 +731,11 @@ class ToastCombinedParserImpl(BaseParser):
             validation['warning'] = 'El detalle de órdenes (HTML) no cierra contra el Sales Summary (CSV). Revisar antes de usar los datos.'
 
         orders_csv = validation['csv_orders_count']
-        if orders_csv and abs(len(tickets) - orders_csv) > max(1, orders_csv * 0.02):
+        orders_html = validation['html_tickets_count']
+        if orders_csv and abs(orders_html - orders_csv) > max(1, orders_csv * 0.02):
             validation['status'] = 'MISMATCH'
             validation['orders_warning'] = (
-                f'El HTML trae {len(tickets)} órdenes y el Sales Summary {orders_csv}: '
+                f'El HTML trae {orders_html} órdenes y el Sales Summary {orders_csv}: '
                 'puede faltar parte del período o el CSV ser de otro local o rango.')
 
         return validation

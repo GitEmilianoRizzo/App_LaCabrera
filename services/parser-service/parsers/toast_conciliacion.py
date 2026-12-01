@@ -104,15 +104,20 @@ def armar_excel(data: Dict[str, Any], csv_zip_content: Optional[bytes]) -> bytes
     for clave, etiqueta in etiquetas:
         declarado = toast['totales'].get(clave)
         _fila_control(ws, etiqueta, html[clave], declarado, MONEDA)
-    _fila_control(ws, 'Órdenes', len(tickets),
+    ordenes = [t for t in tickets if not t.get('is_refund_adjustment')]
+    ajustes = [t for t in tickets if t.get('is_refund_adjustment')]
+    _fila_control(ws, 'Órdenes', len(ordenes),
                   sum(d['orders'] for d in toast['por_dia'].values()) if toast['por_dia'] else None, '0')
-    _fila_control(ws, 'Cubiertos', sum(t.get('covers') or 0 for t in tickets),
+    _fila_control(ws, 'Cubiertos', sum(t.get('covers') or 0 for t in ordenes),
                   sum(d['guests'] for d in toast['por_dia'].values()) if toast['por_dia'] else None, '0')
     ws.append([])
     ws.append(['Local', header.get('franchise', {}).get('franchise_name')])
     rango = header.get('date_range', {})
     ws.append(['Período (días de negocio)', f"{rango.get('from')} a {rango.get('to')}"])
     ws.append(['Venta neta que muestra la plataforma', 'Net sales (sin impuestos, servicio ni propina)'])
+    for t in ajustes:
+        ws.append([f"Ajuste por devoluciones {t['business_date']}", t['amounts']['net_amount'],
+                   'Toast resta las devoluciones el día en que se hacen; el Order Details no las trae'])
     _anchos(ws, [38, 22, 22, 16, 12])
 
     # Por día
@@ -122,6 +127,8 @@ def armar_excel(data: Dict[str, Any], csv_zip_content: Optional[bytes]) -> bytes
     for t in tickets:
         d = por_dia[t['business_date']]
         d['net'] += t['amounts'].get('net_amount', 0) or 0
+        if t.get('is_refund_adjustment'):
+            continue
         d['orders'] += 1
         d['guests'] += t.get('covers') or 0
     for dia in sorted(set(por_dia) | set(toast['por_dia'])):
