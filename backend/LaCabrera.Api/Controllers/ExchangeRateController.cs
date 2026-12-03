@@ -98,7 +98,7 @@ public class ExchangeRateController : ControllerBase
     [HttpPost("rates/refresh")]
     [SwaggerOperation(
         Summary = "Refrescar tasas",
-        Description = "Fuerza la recarga de tasas de cambio desde los proveedores. Si no se especifica fecha, recarga los últimos 7 días.")]
+        Description = "Fuerza la recarga de tasas de cambio desde los proveedores. Si no se especifica fecha, recarga los últimos 7 días. Con \"monedas\" se limita a esas monedas (backfills).")]
     [SwaggerResponse(200, "Refresh completado", typeof(RefreshResultDto))]
     public async Task<ActionResult<RefreshResultDto>> RefreshRates([FromBody] RefreshRatesRequest? request)
     {
@@ -109,7 +109,7 @@ public class ExchangeRateController : ControllerBase
             "Refresh manual de tasas solicitado: {FechaDesde} a {FechaHasta}",
             fechaDesde, fechaHasta);
 
-        var log = await _exchangeRateService.RefreshRatesAsync(fechaDesde, fechaHasta);
+        var log = await _exchangeRateService.RefreshRatesAsync(fechaDesde, fechaHasta, HttpContext.RequestAborted, request?.Monedas);
 
         return Ok(new RefreshResultDto
         {
@@ -407,6 +407,10 @@ public class RefreshRatesRequest
 
     [JsonPropertyName("fecha_hasta")]
     public DateTime? FechaHasta { get; set; }
+
+    /// <summary>Opcional: solo estas monedas (p. ej. ["PEN"] para un backfill). Vacío = todas las activas.</summary>
+    [JsonPropertyName("monedas")]
+    public List<string>? Monedas { get; set; }
 }
 
 public class RefreshResultDto

@@ -20,7 +20,10 @@ public interface IExchangeRateService
     /// <summary>
     /// Refresca las tasas de cambio para un rango de fechas
     /// </summary>
-    Task<ExchangeRateIngestLog> RefreshRatesAsync(DateTime fechaDesde, DateTime fechaHasta, CancellationToken cancellationToken = default);
+    /// <param name="monedas">Solo estas monedas (p. ej. un backfill de PEN). Null = todas las activas, como el job diario.
+    /// Conviene limitarlo en los backfills: DolarApi solo da el día actual y, para fechas pasadas, ARS y EUR caerían en otro proveedor.</param>
+    Task<ExchangeRateIngestLog> RefreshRatesAsync(DateTime fechaDesde, DateTime fechaHasta, CancellationToken cancellationToken = default,
+        IReadOnlyCollection<string>? monedas = null);
 
     /// <summary>
     /// Refresca las tasas de cambio para una fecha específica
@@ -75,7 +78,8 @@ public class ExchangeRateService : IExchangeRateService
     public async Task<ExchangeRateIngestLog> RefreshRatesAsync(
         DateTime fechaDesde,
         DateTime fechaHasta,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyCollection<string>? soloMonedas = null)
     {
         var stopwatch = Stopwatch.StartNew();
         var log = new ExchangeRateIngestLog
@@ -90,6 +94,11 @@ public class ExchangeRateService : IExchangeRateService
         {
             // Obtener monedas activas de franquicias
             var monedas = (await _repository.GetActiveCurrenciesAsync()).ToList();
+            if (soloMonedas is { Count: > 0 })
+            {
+                var pedidas = soloMonedas.Select(m => m.Trim().ToUpperInvariant()).ToHashSet();
+                monedas = monedas.Where(pedidas.Contains).ToList();
+            }
             log.MonedasConsultadas = string.Join(",", monedas);
 
             _logger.LogInformation(

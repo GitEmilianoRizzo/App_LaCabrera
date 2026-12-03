@@ -25,8 +25,8 @@ public class BcraExchangeRateProvider : IExchangeRateProvider
     private const string BaseUrl = "https://api.bcra.gob.ar/estadisticascambiarias/v1.0";
     private const int DelayBetweenRequestsMs = 150;
 
-    // Monedas soportadas por el BCRA (confirmadas en discovery)
-    private static readonly string[] _supportedCurrencies = { "USD", "ARS", "EUR", "COP", "PYG", "BRL", "CLP" };
+    // Monedas soportadas por el BCRA (confirmadas en discovery). PEN (soles, Lima): el BCRA la publica como "SOLES" (T-551)
+    private static readonly string[] _supportedCurrencies = { "USD", "ARS", "EUR", "COP", "PYG", "BRL", "CLP", "PEN" };
 
     public string ProviderCode => "BCRA";
     public IReadOnlyList<string> SupportedCurrencies => _supportedCurrencies;
@@ -35,7 +35,9 @@ public class BcraExchangeRateProvider : IExchangeRateProvider
     {
         _httpClient = httpClient;
         _logger = logger;
-        _httpClient.BaseAddress = new Uri(BaseUrl);
+        // Con barra final y rutas relativas sin barra inicial: una ruta "/Cotizaciones" reemplazaba el path y pedía
+        // https://api.bcra.gob.ar/Cotizaciones, que responde 404 (T-551).
+        _httpClient.BaseAddress = new Uri(BaseUrl + "/");
         _httpClient.DefaultRequestHeaders.Add("User-Agent", "LaCabrera-Central/1.0");
     }
 
@@ -59,7 +61,7 @@ public class BcraExchangeRateProvider : IExchangeRateProvider
         try
         {
             var fechaStr = fecha.ToString("yyyy-MM-dd");
-            var response = await _httpClient.GetAsync($"/Cotizaciones?fecha={fechaStr}", cancellationToken);
+            var response = await _httpClient.GetAsync($"Cotizaciones?fecha={fechaStr}", cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -179,7 +181,7 @@ public class BcraExchangeRateProvider : IExchangeRateProvider
     {
         try
         {
-            var response = await _httpClient.GetAsync("/Maestros/Divisas", cancellationToken);
+            var response = await _httpClient.GetAsync("Maestros/Divisas", cancellationToken);
             return response.IsSuccessStatusCode;
         }
         catch
