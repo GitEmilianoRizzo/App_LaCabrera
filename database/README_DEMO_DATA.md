@@ -109,7 +109,7 @@ sqlcmd -S localhost -d LaCabreraDB -i 07_seed_realistic_sales_data.sql
 curl -X POST http://localhost:5000/api/v1/sales/daily-batch \
   -H "Content-Type: application/json" \
   -H "X-API-KEY: LC-DEMO-MIAMI-01-2026" \
-  -d @docs/integration/lacabrera_daily_sales_batch_full_day_example.json
+  -d @docs/integration/lacabrera_daily_sales_batch_example.json
 ```
 
 ## Como Resetear los Datos
