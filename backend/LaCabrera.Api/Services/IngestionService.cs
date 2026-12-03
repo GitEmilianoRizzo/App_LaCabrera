@@ -53,6 +53,17 @@ public class IngestionService : IIngestionService
             return BatchResponse.Rejected(errors);
         }
 
+        // Parche temporal (T-551, InfoRest): líneas con el neto y el descuento por unidad. El crudo se guarda como llegó.
+        var lineasCorregidas = CorreccionLineasPorUnidad.Aplicar(request);
+        if (lineasCorregidas > 0)
+        {
+            warnings.Add(new BatchWarning
+            {
+                Code = CorreccionLineasPorUnidad.CodigoAviso,
+                Message = $"{lineasCorregidas} líneas con cantidad > 1 traían el neto y el descuento de una unidad: se recalcularon como bruto − impuesto y descuento × cantidad"
+            });
+        }
+
         // Register batch
         var (ingestionBatchId, isDuplicate) = await _ingestionRepository.RegisterBatchAsync(
             request.BatchHeader.BatchId,
