@@ -29,13 +29,14 @@
       "item_line_count": 5,
       "gross_sales_amount": 625000.0,
       "discount_amount": 45000.0,
-      "net_sales_amount": 580000.0,
-      "tax_amount": 58000.0,
+      "net_sales_amount": 527273.0,
+      "tax_amount": 52727.0,
       "service_charge_amount": 0.0,
       "tip_amount": 25000.0,
       "covers_total": 5,
       "cancelled_ticket_count": 0
-    }
+    },
+    "amounts_include_tax": false
   },
   "tickets": [
     {
@@ -64,8 +65,8 @@
       "amounts": {
         "gross_amount": 395000.0,
         "discount_amount": 45000.0,
-        "net_amount": 350000.0,
-        "tax_amount": 35000.0,
+        "net_amount": 318182.0,
+        "tax_amount": 31818.0,
         "service_charge_amount": 0.0,
         "tip_amount": 15000.0,
         "total_paid_amount": 365000.0
@@ -83,7 +84,7 @@
         {
           "payment_method": "CREDIT_CARD",
           "payment_brand": "VISA",
-          "amount": 365000.0
+          "amount": 350000.0
         }
       ],
       "items": [
@@ -98,8 +99,8 @@
           "unit_price": 25000.0,
           "gross_amount": 75000.0,
           "discount_amount": 7500.0,
-          "net_amount": 67500.0,
-          "tax_amount": 6750.0,
+          "net_amount": 61364.0,
+          "tax_amount": 6136.0,
           "is_discounted": true,
           "is_voided": false,
           "void_reason": null,
@@ -118,8 +119,8 @@
           "unit_price": 125000.0,
           "gross_amount": 250000.0,
           "discount_amount": 25000.0,
-          "net_amount": 225000.0,
-          "tax_amount": 22500.0,
+          "net_amount": 204545.0,
+          "tax_amount": 20455.0,
           "is_discounted": true,
           "is_voided": false,
           "void_reason": null,
@@ -138,8 +139,8 @@
           "unit_price": 35000.0,
           "gross_amount": 70000.0,
           "discount_amount": 12500.0,
-          "net_amount": 57500.0,
-          "tax_amount": 5750.0,
+          "net_amount": 52273.0,
+          "tax_amount": 5227.0,
           "is_discounted": true,
           "is_voided": false,
           "void_reason": null,
@@ -175,8 +176,8 @@
       "amounts": {
         "gross_amount": 230000.0,
         "discount_amount": 0.0,
-        "net_amount": 230000.0,
-        "tax_amount": 23000.0,
+        "net_amount": 209091.0,
+        "tax_amount": 20909.0,
         "service_charge_amount": 0.0,
         "tip_amount": 10000.0,
         "total_paid_amount": 240000.0
@@ -186,7 +187,7 @@
         {
           "payment_method": "CASH",
           "payment_brand": null,
-          "amount": 240000.0
+          "amount": 230000.0
         }
       ],
       "items": [
@@ -201,8 +202,8 @@
           "unit_price": 160000.0,
           "gross_amount": 160000.0,
           "discount_amount": 0.0,
-          "net_amount": 160000.0,
-          "tax_amount": 16000.0,
+          "net_amount": 145455.0,
+          "tax_amount": 14545.0,
           "is_discounted": false,
           "is_voided": false,
           "void_reason": null,
@@ -221,8 +222,8 @@
           "unit_price": 35000.0,
           "gross_amount": 70000.0,
           "discount_amount": 0.0,
-          "net_amount": 70000.0,
-          "tax_amount": 7000.0,
+          "net_amount": 63636.0,
+          "tax_amount": 6364.0,
           "is_discounted": false,
           "is_voided": false,
           "void_reason": null,

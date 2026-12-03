@@ -1,370 +1,266 @@
-# LA CABRERA - Esquema de Integracion JSON
+# LA CABRERA – Modelo JSON de ventas diarias (daily-batch)
 
-## Descripcion General
+Formato único con el que cada franquicia envía sus ventas diarias al sistema central, sea cual sea su sistema de caja (POS).
 
-Este documento describe el Modelo JSON para la integracion de datos de ventas diarias entre las franquicias de LA CABRERA y el sistema central.
+- **Versión de esquema vigente:** `"1.0"`. El endpoint también acepta `"1.1"` y `"1.2"` (mismos campos, con los opcionales de impuestos y turno de este documento). Usar `"1.0"` salvo que se acuerde otra cosa.
+- **Ejemplos completos:** `lacabrera_daily_sales_batch_example.json` (genérico) y `lacabrera_daily_sales_batch_example_lima.json` (Lima, PEN).
+- Los nombres de los campos son **exactos** (minúsculas y guion bajo). Un campo con otro nombre no da error, pero **se ignora** y el dato se pierde.
 
-## Objetivo
+## 1. Envío
 
-Cada franquicia, independientemente del sistema POS que utilice, debe poder enviar diariamente sus ventas usando un unico formato JSON estandarizado.
-
-## Metodos de Envio
-
-### 1. API REST (Recomendado)
-
-**Endpoint:**
 ```
-POST /api/v1/sales/daily-batch
-```
-
-**Headers:**
-```
+POST https://<servidor>/api/v1/sales/daily-batch
 Content-Type: application/json
-X-API-KEY: <tu_api_key>
+X-API-KEY: <tu API key>
 ```
 
-**Ejemplo cURL:**
+- Un envío (batch) por **local** y por **fecha operativa** (`business_date`).
+- La API key es de un local: un batch con el `franchise_code` de otro local se rechaza.
+- Para probar la key sin mandar datos: `GET /api/v1/sales/daily-batch/<cualquier-id>/status` con el header `X-API-KEY`. Si responde 404 ("Batch no encontrado"), la key es válida; si responde 401, la key es inválida o no llegó.
+
 ```bash
-curl -X POST https://api.lacabrera.com/api/v1/sales/daily-batch \
+curl -X POST https://<servidor>/api/v1/sales/daily-batch \
   -H "Content-Type: application/json" \
-  -H "X-API-KEY: LC-DEMO-PARAGUAY-ASU01-2026" \
-  -d @lacabrera_daily_sales_batch_example.json
+  -H "X-API-KEY: <TU_API_KEY>" \
+  --data-binary @LC_LIMA_POLO_2026-12-01.json
 ```
 
-### 2. Archivo en Google Drive
+## 2. Estructura
 
-La franquicia puede depositar el archivo JSON diario en una carpeta compartida de Google Drive.
+### 2.1 Nivel superior
 
-**Nomenclatura del archivo:**
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `schema_version` | string | Sí | `"1.0"` |
+| `batch_header` | object | Sí | Datos del envío |
+| `tickets` | array | Sí | Tickets (comandas) del día |
+
+### 2.2 batch_header
+
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `batch_id` | string | Sí | Único por local. Formato recomendado: `LC-<franchise_code>-<AAAAMMDD>-<nnn>`, ej. `LC-LIMA_POLO-20261201-001` |
+| `business_date` | string | Sí | Fecha operativa `AAAA-MM-DD` |
+| `generated_at` | string | Sí | Fecha y hora de generación, ISO 8601 con zona: `2026-12-02T06:00:00-05:00` |
+| `upload_type` | string | Sí | `FULL_DAY` (el día completo; es lo que se usa), `INCREMENTAL` o `CORRECTION` |
+| `amounts_include_tax` | boolean | Recomendado | `false` si `net_amount` viene **sin** impuestos (lo recomendado); `true` si viene con impuestos |
+| `source_system` | object | No | `system_name` (ej. `"InfoRest"`), `system_version`, `exported_by` |
+| `franchise` | object | Sí | Ver 2.3 |
+| `extraction_window` | object | No | `from`, `to` (ISO 8601) |
+| `control_totals` | object | Sí | Ver 2.4 |
+
+### 2.3 franchise
+
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `franchise_code` | string | Sí | Código del local que te asignamos (ej. `LIMA_POLO`, `LIMA_MIRAFLORES`) |
+| `timezone` | string | Sí | Zona IANA, ej. `America/Lima` |
+| `currency` | string | Sí | ISO 4217, ej. `PEN` |
+| `franchise_name`, `country`, `city`, `economic_group_code`, `economic_group_name` | string | No | Informativos |
+
+### 2.4 control_totals (suma de todos los tickets del batch)
+
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `ticket_count` | integer | Sí | Cantidad de tickets |
+| `item_line_count` | integer | Sí | Cantidad de líneas |
+| `gross_sales_amount` | number | Recomendado | Σ `amounts.gross_amount` |
+| `discount_amount` | number | Recomendado | Σ `amounts.discount_amount` |
+| `net_sales_amount` | number | Recomendado | Σ `amounts.net_amount` |
+| `tax_amount` | number | Recomendado | Σ `amounts.tax_amount` |
+| `service_charge_amount` | number | Recomendado | Σ `amounts.service_charge_amount` |
+| `tip_amount` | number | Recomendado | Σ `amounts.tip_amount` |
+| `covers_total` | integer | Recomendado | Σ `covers` |
+| `cancelled_ticket_count` | integer | No | Tickets anulados |
+
+Si un total difiere más de 1 % de la suma de los tickets, el batch se acepta con la advertencia `CONTROL_TOTALS_MISMATCH`.
+
+### 2.5 tickets[]
+
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `ticket_id` | string | Sí | Identificador único del ticket en el POS (no se repite entre días) |
+| `ticket_number` | string | Sí | Número visible del ticket |
+| `status` | string | Sí | Ver 3.1 |
+| `opened_at` | string | Sí | Apertura, ISO 8601 con zona |
+| `closed_at` | string | Sí, salvo `OPEN` | Cierre, ISO 8601 con zona |
+| `business_date` | string | Sí | Fecha operativa del ticket (igual a la del batch) |
+| `currency` | string | Sí | Igual a la del local |
+| `meal_period` | string | No | `BREAKFAST`, `LUNCH`, `TEA`, `DINNER`, `LATE_NIGHT` |
+| `table` | object | Recomendado | Ver 2.6 |
+| `waiter` | object | Recomendado | Ver 2.7 |
+| `covers` | integer | Recomendado | Cantidad de comensales (cubiertos) |
+| `amounts` | object | Sí | Ver 2.8 |
+| `payment_methods` | array | Recomendado | Ver 2.9 |
+| `discounts` | array | No | Detalle de descuentos: `discount_code`, `discount_name`, `discount_type`, `discount_value`, `discount_amount` |
+| `items` | array | Sí | Ver 2.10 |
+| `external_order_id` | string | No | Pedido de delivery |
+| `fiscal_document` | object | No | `document_type`, `document_number` (boleta, factura) |
+| `shift` | object | No | `shift_id`, `shift_name`, `opened_at`, `closed_at` |
+
+Sin `table`, `waiter` o `covers` el ticket se acepta con advertencia (`MISSING_TABLE`, `MISSING_WAITER`, `MISSING_COVERS`).
+
+### 2.6 table (mesa)
+
+| Campo | Tipo | Obligatorio | Ejemplo |
+|---|---|---|---|
+| `table_number` | string | Sí (si se envía `table`) | `"021"` |
+| `table_area` | string | No | `"SALON"`, `"TERRAZA"` |
+
+```json
+"table": { "table_number": "021", "table_area": "SALON" }
 ```
-LC_<franchise_code>_<business_date>_<batch_id>.json
+
+### 2.7 waiter (mozo)
+
+| Campo | Tipo | Obligatorio | Ejemplo |
+|---|---|---|---|
+| `waiter_id` | string | Sí (si se envía `waiter`) | `"0109"` |
+| `waiter_name` | string | Recomendado | `"Juan Pérez"` |
+
+```json
+"waiter": { "waiter_id": "0109", "waiter_name": "Juan Pérez" }
 ```
 
-**Ejemplo:**
+### 2.8 amounts (importes del ticket)
+
+| Campo | Tipo | Obligatorio | Qué lleva |
+|---|---|---|---|
+| `gross_amount` | number | Sí | **Bruto**: lo consumido **antes del descuento**, con impuestos y recargo/servicio. Sin propina |
+| `discount_amount` | number | Sí | Descuento total del ticket (0 si no hay) |
+| `tax_amount` | number | Sí | **Solo impuestos** (IGV, IPM…). El recargo al consumo / servicio **no** va acá |
+| `net_amount` | number | Sí | `gross_amount − discount_amount − tax_amount` (con `amounts_include_tax: false`) |
+| `service_charge_amount` | number | Si existe | Recargo al consumo / cargo por servicio. **Está incluido en `net_amount`**: la plataforma lo descuenta para calcular la venta |
+| `tip_amount` | number | Si existe | Propina. **No es venta** y no está incluida en ningún otro importe |
+| `total_paid_amount` | number | Recomendado | Lo cobrado: `gross_amount − discount_amount + tip_amount` |
+| `net_amount_excl_tax` | number | No | Solo si se envía `amounts_include_tax: true` |
+
+**Venta neta que muestra la plataforma** = `net_amount − service_charge_amount` (sin impuestos, sin servicio, sin propina).
+
+Ejemplo numérico (ticket con descuento, tasas ilustrativas):
+
+| Concepto | Importe |
+|---|---|
+| Consumido (precio de carta, con impuestos y recargo) | `gross_amount` = 377,18 |
+| Descuento 10 % | `discount_amount` = 37,72 |
+| Cobrado | 339,46 |
+| Impuestos (10,5 % de la base) | `tax_amount` = 28,86 |
+| Neto | `net_amount` = 377,18 − 37,72 − 28,86 = **310,60** |
+| Recargo al consumo (13 % de la base) | `service_charge_amount` = 35,73 |
+| Venta neta en la plataforma | 310,60 − 35,73 = **274,87** |
+
+### 2.9 payment_methods[] (pagos)
+
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `payment_method` | string | Sí | Ver 3.3 |
+| `payment_brand` | string | No | Marca o billetera: `VISA`, `MASTERCARD`, `AMEX`, `DINERS`, `YAPE`, `PLIN`… |
+| `amount` | number | Sí | Importe cobrado con ese medio, **sin propina** |
+
+- Un ticket pagado con dos medios lleva dos elementos (pago dividido).
+- La suma de `amount` es lo cobrado sin propina: `gross_amount − discount_amount`.
+- La propina se informa una sola vez, en `amounts.tip_amount`. Un campo `tip` dentro del pago **se ignora**.
+
+```json
+"payment_methods": [
+  { "payment_method": "CREDIT_CARD", "payment_brand": "MASTERCARD", "amount": 500.00 },
+  { "payment_method": "QR", "payment_brand": "YAPE", "amount": 273.01 }
+]
 ```
-LC_PARAGUAY_ASU01_2026-07-14_BATCH-20260714-001.json
-```
 
-## Estructura del JSON
+### 2.10 items[] (líneas)
 
-### Nivel Superior
+**Todos los importes de la línea son por el TOTAL de la línea** (cantidad × precio), no por unidad.
 
-| Campo | Tipo | Requerido | Descripcion |
-|-------|------|-----------|-------------|
-| `schema_version` | string | Si | Version del schema. Actualmente "1.0" |
-| `batch_header` | object | Si | Metadatos del batch |
-| `tickets` | array | Si | Array de tickets/comandas |
-
-### batch_header
-
-| Campo | Tipo | Requerido | Descripcion |
-|-------|------|-----------|-------------|
-| `batch_id` | string | Si | ID unico del batch. Formato: `LC-<franchise>-<date>-<seq>` |
-| `business_date` | string | Si | Fecha de negocio (YYYY-MM-DD) |
-| `generated_at` | string | Si | Timestamp ISO 8601 con zona horaria |
-| `source_system` | object | No | Info del sistema origen |
-| `franchise` | object | Si | Identificacion de franquicia |
-| `extraction_window` | object | No | Ventana de tiempo de extraccion |
-| `upload_type` | string | No | FULL_DAY, INCREMENTAL, CORRECTION |
-| `control_totals` | object | Si | Totales de control para validacion |
-
-### franchise (dentro de batch_header)
-
-| Campo | Tipo | Requerido | Descripcion |
-|-------|------|-----------|-------------|
-| `franchise_code` | string | Si | Codigo unico de franquicia |
-| `franchise_name` | string | No | Nombre de la franquicia |
-| `economic_group_code` | string | No | Codigo del grupo economico |
-| `economic_group_name` | string | No | Nombre del grupo economico |
-| `country` | string | No | Pais |
-| `city` | string | No | Ciudad |
-| `timezone` | string | Si | Zona horaria IANA (ej: America/Asuncion) |
-| `currency` | string | Si | Codigo ISO 4217 (PYG, USD, EUR) |
-
-### control_totals
-
-| Campo | Tipo | Requerido | Descripcion |
-|-------|------|-----------|-------------|
-| `ticket_count` | integer | Si | Cantidad de tickets en el batch |
-| `item_line_count` | integer | Si | Cantidad total de lineas |
-| `gross_sales_amount` | number | No | Suma de ventas brutas |
-| `discount_amount` | number | No | Suma de descuentos |
-| `net_sales_amount` | number | No | Suma de ventas netas |
-| `tax_amount` | number | No | Suma de impuestos |
-| `covers_total` | integer | No | Total de cubiertos |
-| `cancelled_ticket_count` | integer | No | Tickets cancelados |
-
-### tickets[]
-
-| Campo | Tipo | Requerido | Descripcion |
-|-------|------|-----------|-------------|
-| `ticket_id` | string | Si | ID unico del ticket en sistema origen |
-| `ticket_number` | string | Si | Numero visible del ticket |
-| `external_order_id` | string | No | ID de pedido externo (delivery) |
-| `fiscal_document` | object | No | Documento fiscal |
-| `status` | string | Si | OPEN, CLOSED, CANCELLED, VOIDED, REFUNDED |
-| `opened_at` | string | Si | Fecha/hora apertura ISO 8601 |
-| `closed_at` | string | Si* | Fecha/hora cierre (* null si OPEN) |
-| `business_date` | string | Si | Fecha de negocio |
-| `meal_period` | string | No | BREAKFAST, LUNCH, TEA, DINNER, LATE_NIGHT |
-| `table` | object | No | Info de mesa |
-| `waiter` | object | No | Info de mozo |
-| `covers` | integer | No | Cantidad de cubiertos |
-| `currency` | string | Si | Moneda del ticket |
-| `amounts` | object | Si | Importes del ticket |
-| `discounts` | array | No | Descuentos aplicados |
-| `payment_methods` | array | No | Medios de pago |
-| `items` | array | Si | Lineas de productos |
-
-### items[] (dentro de ticket)
-
-| Campo | Tipo | Requerido | Descripcion |
-|-------|------|-----------|-------------|
-| `line_id` | string | Si | ID unico de linea dentro del ticket |
-| `product_code` | string | Si | Codigo del producto |
-| `product_name` | string | Si | Nombre del producto |
-| `product_category` | string | Si | Categoria (ver valores) |
-| `product_family` | string | No | Familia (CARNES, ENTRADAS, etc.) |
-| `product_subfamily` | string | No | Subfamilia |
-| `quantity` | number | Si | Cantidad |
-| `unit_price` | number | Si | Precio unitario |
-| `gross_amount` | number | Si | Importe bruto |
-| `discount_amount` | number | Si | Descuento en linea |
-| `net_amount` | number | Si | Importe neto |
-| `tax_amount` | number | No | Impuesto |
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `line_id` | string | Sí | Único dentro del ticket |
+| `product_code` | string | Sí | Código del producto en el POS |
+| `product_name` | string | Sí | Nombre del producto tal como figura en la carta |
+| `product_category` | string | Sí | Ver 3.2 |
+| `product_family`, `product_subfamily` | string | No | Familia del POS |
+| `quantity` | number | Sí | Cantidad |
+| `unit_price` | number | Sí | Precio unitario de carta (antes del descuento) |
+| `gross_amount` | number | Sí | `quantity × unit_price`, antes del descuento |
+| `discount_amount` | number | Sí | Descuento de **toda la línea** |
+| `tax_amount` | number | Recomendado | Impuestos de **toda la línea** |
+| `net_amount` | number | Sí | `gross_amount − discount_amount − tax_amount` de **toda la línea** |
 | `is_discounted` | boolean | No | Tiene descuento |
-| `is_voided` | boolean | No | Esta anulado |
-| `void_reason` | string | No | Motivo anulacion |
-| `ordered_at` | string | No | Fecha/hora pedido |
-| `served_at` | string | No | Fecha/hora servido |
-| `notes` | string | No | Notas especiales |
+| `is_voided` | boolean | No | Línea anulada (no suma) |
+| `void_reason`, `ordered_at`, `served_at`, `notes` | string | No | Informativos |
 
-## Valores Normalizados
+Ejemplo, Agua ×2 a 17,00: `quantity` 2, `unit_price` 17,00, `gross_amount` **34,00**, `tax_amount` 2,89 y `net_amount` **31,11**, de la línea completa.
 
-### ticket.status
+**Cortesías:** un producto sin cargo dentro de un ticket de venta va como línea con `unit_price`, `gross_amount` y `net_amount` en 0. Un ticket interno que no es venta (consumo de personal, pruebas) **no se envía**.
 
-| Valor | Descripcion |
-|-------|-------------|
-| `OPEN` | Ticket abierto, en curso |
-| `CLOSED` | Ticket cerrado y pagado |
-| `CANCELLED` | Ticket cancelado |
-| `VOIDED` | Ticket anulado |
-| `REFUNDED` | Ticket reembolsado |
+## 3. Valores válidos
 
-### meal_period
+### 3.1 status (ticket)
 
-| Valor | Descripcion | Horario Tipico |
-|-------|-------------|----------------|
-| `BREAKFAST` | Desayuno | 06:00 - 11:00 |
-| `LUNCH` | Almuerzo | 11:00 - 16:00 |
-| `TEA` | Merienda | 16:00 - 19:00 |
-| `DINNER` | Cena | 19:00 - 00:00 |
-| `LATE_NIGHT` | Trasnoche | 00:00 - 06:00 |
-| `UNKNOWN` | No determinado | - |
+| Valor | Uso | Cómo lo toma la plataforma |
+|---|---|---|
+| `CLOSED` | Ticket cerrado y cobrado | Suma a la venta |
+| `OPEN` | Ticket todavía abierto (no debería haber en un `FULL_DAY` del día anterior) | Se guarda; evitar enviarlos |
+| `CANCELLED` | Cancelado antes de cobrar | Se guarda como anulado: **no suma** |
+| `VOIDED` | Anulado | Se guarda como anulado: **no suma** |
+| `REFUNDED` | Devuelto | Se guarda como anulado: **no suma** |
 
-### product_category
+### 3.2 product_category
 
-| Valor | Descripcion |
-|-------|-------------|
-| `STARTER` | Entrada |
-| `MAIN_COURSE` | Plato principal |
-| `SIDE_DISH` | Guarnicion |
-| `DESSERT` | Postre |
-| `COFFEE` | Cafe |
-| `BEVERAGE` | Bebida |
-| `WINE` | Vino |
-| `COCKTAIL` | Coctel |
-| `OTHER` | Otros |
+`STARTER` (entrada), `MAIN_COURSE` (plato principal), `SIDE_DISH` (guarnición), `DESSERT` (postre), `COFFEE` (café), `BEVERAGE` (bebida sin alcohol), `WINE` (vino), `COCKTAIL` (coctel y tragos), `OTHER` (otros).
 
-### payment_method
+### 3.3 payment_method
 
-| Valor | Descripcion |
-|-------|-------------|
-| `CASH` | Efectivo |
-| `DEBIT_CARD` | Tarjeta de debito |
-| `CREDIT_CARD` | Tarjeta de credito |
-| `BANK_TRANSFER` | Transferencia bancaria |
-| `QR` | Pago QR |
-| `MERCADO_PAGO` | Mercado Pago |
-| `DELIVERY_APP` | App de delivery |
-| `OTHER` | Otro |
+`CASH` (efectivo), `DEBIT_CARD` (débito), `CREDIT_CARD` (crédito), `BANK_TRANSFER` (transferencia), `QR` (pago con QR o billetera: Yape, Plin…), `MERCADO_PAGO`, `DELIVERY_APP` (cobrado por la app de delivery), `OTHER`.
 
-### upload_type
+## 4. Respuestas de la API
 
-| Valor | Descripcion |
-|-------|-------------|
-| `FULL_DAY` | Carga completa del dia |
-| `INCREMENTAL` | Carga incremental |
-| `CORRECTION` | Correccion de datos previos |
+| Código | Cuándo | Qué hacer |
+|---|---|---|
+| **200** `"status": "ACCEPTED"` | Se cargó completo | Nada |
+| **200** `"status": "ACCEPTED_WITH_WARNINGS"` | Se cargó, con avisos (falta mesa, mozo, cubiertos, o los totales de control no cierran) | Revisar `warnings` y corregir en los próximos envíos |
+| **400** `"status": "REJECTED"` | Error de formato o de validación (ver `errors`: campo y mensaje) | Corregir y reenviar **el mismo** batch (no se guardó nada) |
+| **401** | Falta la key o es inválida | Revisar el header `X-API-KEY` |
+| **409** `"status": "DUPLICATE"` | Ese `batch_id` ya se recibió | No reenviar. Ver 5 |
 
-## Validaciones
-
-### Validaciones Criticas (Rechazo)
-
-1. `schema_version` debe ser "1.0"
-2. `batch_id` obligatorio y unico por franquicia
-3. `business_date` obligatorio y formato valido
-4. `franchise.franchise_code` debe coincidir con API Key
-5. `franchise.currency` obligatorio
-6. `tickets` no puede estar vacio (salvo CORRECTION)
-7. Cada ticket debe tener `ticket_id`, `status`, `amounts`, `items`
-8. Cada item debe tener `line_id`, `product_code`, `product_name`, `product_category`
-
-### Validaciones con Warning (Acepta con advertencia)
-
-1. Diferencia entre `control_totals` y suma real < 1%
-2. Tickets sin cubiertos
-3. Tickets sin mozo
-4. Tickets sin mesa
-5. Items sin tiempos (`ordered_at`, `served_at`)
-
-## Idempotencia
-
-El sistema garantiza idempotencia:
-
-- Si se reenvia el mismo `batch_id` de la misma franquicia, se ignora
-- Si se reenvia el mismo `ticket_id` de la misma franquicia, no se duplica
-- Si se reenvia la misma linea (`ticket_id` + `line_id`), no se duplica
-
-## Respuestas de la API
-
-### Exito (200 OK)
+Ejemplo de 200:
 
 ```json
-{
-  "success": true,
-  "batch_id": "LC-PARAGUAY-ASU01-20260714-001",
-  "ingestion_batch_id": 12345,
-  "status": "ACCEPTED",
+{ "success": true, "batch_id": "LC-LIMA_POLO-20261201-001", "status": "ACCEPTED",
   "message": "Batch procesado exitosamente",
-  "summary": {
-    "tickets_received": 2,
-    "tickets_processed": 2,
-    "items_processed": 5,
-    "gross_amount": 625000.00,
-    "net_amount": 580000.00
-  }
-}
+  "summary": { "tickets_received": 3, "tickets_processed": 3, "items_processed": 11, "gross_amount": 1401.30, "net_amount": 1247.65 } }
 ```
 
-### Aceptado con Warnings (200 OK)
+Estado de un batch ya enviado: `GET /api/v1/sales/daily-batch/<batch_id>/status` (con la key).
 
-```json
-{
-  "success": true,
-  "batch_id": "LC-PARAGUAY-ASU01-20260714-001",
-  "ingestion_batch_id": 12346,
-  "status": "ACCEPTED_WITH_WARNINGS",
-  "message": "Batch procesado con advertencias",
-  "warnings": [
-    {
-      "code": "MISSING_COVERS",
-      "message": "Ticket POS-001 no tiene datos de cubiertos",
-      "ticket_id": "POS-001"
-    }
-  ]
-}
-```
+## 5. Reenvíos y correcciones (cómo funciona hoy)
 
-### Rechazo (400 Bad Request)
+- Un `batch_id` que ya se recibió se rechaza con **409**.
+- Los tickets que ya se recibieron **no se actualizan** si llegan de nuevo, aunque sea en otro batch.
+- Por eso, **las correcciones de un día ya enviado se coordinan con La Cabrera**: no alcanza con reenviar.
+- Un batch rechazado con **400** no se guardó y se puede reenviar igual una vez corregido.
 
-```json
-{
-  "success": false,
-  "status": "REJECTED",
-  "message": "Batch rechazado por errores de validacion",
-  "errors": [
-    {
-      "code": "INVALID_FRANCHISE",
-      "message": "El franchise_code no coincide con la API Key",
-      "field": "batch_header.franchise.franchise_code"
-    }
-  ]
-}
-```
+## 6. Validaciones
 
-### Duplicado (409 Conflict)
+**Rechazan el batch (400):** `schema_version` no admitida; faltan `batch_id`, `business_date`, `generated_at`, `franchise_code`, `timezone` o `currency`; `upload_type` inválido; un ticket sin `ticket_id`, `ticket_number`, `status` válido, `opened_at`, `business_date`, `currency`, `amounts` o `items`; importes negativos en `gross_amount` o `discount_amount`; una línea sin `line_id`, `product_code`, `product_name` o con `product_category` inválida; `quantity` o `unit_price` negativos.
 
-```json
-{
-  "success": false,
-  "status": "DUPLICATE",
-  "message": "El batch ya fue procesado anteriormente",
-  "existing_ingestion_batch_id": 12340
-}
-```
+**Aceptan con advertencia (200):** totales de control con diferencia mayor a 1 %; tickets sin mesa, mozo o cubiertos.
 
-## Mapeo JSON a SQL Server
+## 7. Correspondencia con la base (referencia interna)
 
-| Campo JSON | Tabla SQL | Columna SQL |
-|------------|-----------|-------------|
+| Campo JSON | Tabla | Columna |
+|---|---|---|
 | `batch_header.batch_id` | `stg.IngestionBatch` | `BatchId` |
-| `batch_header.business_date` | `stg.IngestionBatch` | `FechaNegocio` |
-| `franchise.franchise_code` | `dim.Franquicia` | `Codigo` |
 | `ticket.ticket_id` | `fact.VentaTicket` | `ExternalTicketId` |
-| `ticket.ticket_number` | `fact.VentaTicket` | `NumeroTicket` |
 | `ticket.status` | `fact.VentaTicket` | `Estado` |
-| `ticket.amounts.gross_amount` | `fact.VentaTicket` | `ImporteBruto` |
-| `ticket.amounts.net_amount` | `fact.VentaTicket` | `ImporteNeto` |
+| `ticket.table.table_number` / `table_area` | `fact.VentaTicket` | `NumeroMesa` / `AreaMesa` |
+| `ticket.waiter.waiter_id` / `waiter_name` | `dim.Mozo` / `fact.VentaTicket` | `NombreMozo` |
 | `ticket.covers` | `fact.VentaTicket` | `CantidadCubiertos` |
-| `item.line_id` | `fact.VentaTicketDetalle` | `ExternalLineId` |
-| `item.product_code` | `fact.VentaTicketDetalle` | `CodigoProducto` |
-| `item.product_category` | `fact.VentaTicketDetalle` | `CategoriaProducto` |
-
-## Ejemplos
-
-### Archivo minimo valido
-
-```json
-{
-  "schema_version": "1.0",
-  "batch_header": {
-    "batch_id": "LC-DEMO-20260714-001",
-    "business_date": "2026-07-14",
-    "generated_at": "2026-07-15T03:00:00Z",
-    "franchise": {
-      "franchise_code": "PARAGUAY_ASU01",
-      "timezone": "America/Asuncion",
-      "currency": "PYG"
-    },
-    "control_totals": {
-      "ticket_count": 1,
-      "item_line_count": 1
-    }
-  },
-  "tickets": [
-    {
-      "ticket_id": "T-001",
-      "ticket_number": "001",
-      "status": "CLOSED",
-      "opened_at": "2026-07-14T20:00:00-04:00",
-      "closed_at": "2026-07-14T21:30:00-04:00",
-      "business_date": "2026-07-14",
-      "currency": "PYG",
-      "amounts": {
-        "gross_amount": 100000,
-        "discount_amount": 0,
-        "net_amount": 100000
-      },
-      "items": [
-        {
-          "line_id": "1",
-          "product_code": "CAR-101",
-          "product_name": "Bife de Chorizo",
-          "product_category": "MAIN_COURSE",
-          "quantity": 1,
-          "unit_price": 100000,
-          "gross_amount": 100000,
-          "discount_amount": 0,
-          "net_amount": 100000
-        }
-      ]
-    }
-  ]
-}
-```
+| `amounts.gross_amount` / `discount_amount` / `net_amount` | `fact.VentaTicket` | `ImporteBruto` / `ImporteDescuento` / `ImporteNeto` |
+| `amounts.tax_amount` / `service_charge_amount` / `tip_amount` | `fact.VentaTicket` | `ImporteImpuesto` / `ImporteServicio` / `ImportePropina` |
+| `payment_methods[].payment_method` / `amount` | `fact.VentaTicketMedioPago` | `CodigoMedioPago` / `Importe` |
+| `item.line_id` / `product_code` / `product_category` | `fact.VentaTicketDetalle` | `ExternalLineId` / `CodigoProducto` / `CategoriaProducto` |
 
 ## Soporte
 
-Para consultas sobre la integracion, contactar a:
-- Email: emiliano@pillow.com.ar
+Consultas sobre la integración: emiliano@pillow.com.ar

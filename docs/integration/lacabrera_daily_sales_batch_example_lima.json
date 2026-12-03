@@ -1,0 +1,294 @@
+{
+  "schema_version": "1.0",
+  "batch_header": {
+    "batch_id": "LC-LIMA_POLO-20261201-001",
+    "business_date": "2026-12-01",
+    "generated_at": "2026-12-02T06:00:00-05:00",
+    "source_system": {
+      "system_name": "InfoRest",
+      "system_version": "<versión>",
+      "exported_by": "Infomatica SAC"
+    },
+    "franchise": {
+      "franchise_code": "LIMA_POLO",
+      "franchise_name": "La Cabrera El Polo",
+      "country": "PE",
+      "city": "Lima",
+      "timezone": "America/Lima",
+      "currency": "PEN"
+    },
+    "upload_type": "FULL_DAY",
+    "amounts_include_tax": false,
+    "control_totals": {
+      "ticket_count": 3,
+      "item_line_count": 11,
+      "gross_sales_amount": 1401.3,
+      "discount_amount": 37.72,
+      "net_sales_amount": 1247.65,
+      "tax_amount": 115.93,
+      "service_charge_amount": 143.53,
+      "tip_amount": 70.0,
+      "covers_total": 9
+    }
+  },
+  "tickets": [
+    {
+      "ticket_id": "POLO-00018401",
+      "ticket_number": "00018401",
+      "status": "CLOSED",
+      "opened_at": "2026-12-01T13:05:00-05:00",
+      "closed_at": "2026-12-01T14:20:00-05:00",
+      "business_date": "2026-12-01",
+      "meal_period": "LUNCH",
+      "table": {
+        "table_number": "021",
+        "table_area": "SALON"
+      },
+      "waiter": {
+        "waiter_id": "0109",
+        "waiter_name": "Mozo Ejemplo 1"
+      },
+      "covers": 2,
+      "currency": "PEN",
+      "amounts": {
+        "gross_amount": 251.11,
+        "discount_amount": 0.0,
+        "net_amount": 229.76,
+        "tax_amount": 21.35,
+        "service_charge_amount": 26.43,
+        "tip_amount": 0.0,
+        "total_paid_amount": 251.11
+      },
+      "payment_methods": [
+        {
+          "payment_method": "CREDIT_CARD",
+          "payment_brand": "VISA",
+          "amount": 251.11
+        }
+      ],
+      "items": [
+        {
+          "line_id": "001",
+          "product_code": "0000412",
+          "product_name": "Entraña 400 gr",
+          "product_category": "MAIN_COURSE",
+          "quantity": 1,
+          "unit_price": 193.19,
+          "gross_amount": 193.19,
+          "discount_amount": 0.0,
+          "net_amount": 176.76,
+          "tax_amount": 16.43,
+          "is_discounted": false
+        },
+        {
+          "line_id": "002",
+          "product_code": "0000105",
+          "product_name": "Agua Munay c/g",
+          "product_category": "BEVERAGE",
+          "quantity": 2,
+          "unit_price": 17.0,
+          "gross_amount": 34.0,
+          "discount_amount": 0.0,
+          "net_amount": 31.11,
+          "tax_amount": 2.89,
+          "is_discounted": false
+        },
+        {
+          "line_id": "003",
+          "product_code": "0000301",
+          "product_name": "Papas fritas",
+          "product_category": "SIDE_DISH",
+          "quantity": 1,
+          "unit_price": 23.92,
+          "gross_amount": 23.92,
+          "discount_amount": 0.0,
+          "net_amount": 21.89,
+          "tax_amount": 2.03,
+          "is_discounted": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "POLO-00018402",
+      "ticket_number": "00018402",
+      "status": "CLOSED",
+      "opened_at": "2026-12-01T13:30:00-05:00",
+      "closed_at": "2026-12-01T15:02:00-05:00",
+      "business_date": "2026-12-01",
+      "meal_period": "LUNCH",
+      "table": {
+        "table_number": "088",
+        "table_area": "SALON"
+      },
+      "waiter": {
+        "waiter_id": "0109",
+        "waiter_name": "Mozo Ejemplo 1"
+      },
+      "covers": 3,
+      "currency": "PEN",
+      "amounts": {
+        "gross_amount": 377.18,
+        "discount_amount": 37.72,
+        "net_amount": 310.6,
+        "tax_amount": 28.86,
+        "service_charge_amount": 35.73,
+        "tip_amount": 0.0,
+        "total_paid_amount": 339.46
+      },
+      "payment_methods": [
+        {
+          "payment_method": "CASH",
+          "amount": 339.46
+        }
+      ],
+      "items": [
+        {
+          "line_id": "001",
+          "product_code": "0000520",
+          "product_name": "Bife de chorizo Arg. 600 grs",
+          "product_category": "MAIN_COURSE",
+          "quantity": 1,
+          "unit_price": 264.02,
+          "gross_amount": 264.02,
+          "discount_amount": 26.4,
+          "net_amount": 217.42,
+          "tax_amount": 20.2,
+          "is_discounted": true
+        },
+        {
+          "line_id": "002",
+          "product_code": "0000610",
+          "product_name": "Ensalada mixta con palta",
+          "product_category": "STARTER",
+          "quantity": 1,
+          "unit_price": 39.56,
+          "gross_amount": 39.56,
+          "discount_amount": 3.96,
+          "net_amount": 32.57,
+          "tax_amount": 3.03,
+          "is_discounted": true
+        },
+        {
+          "line_id": "003",
+          "product_code": "0000702",
+          "product_name": "Tinto de Verano La Cabrera",
+          "product_category": "BEVERAGE",
+          "quantity": 2,
+          "unit_price": 36.8,
+          "gross_amount": 73.6,
+          "discount_amount": 7.36,
+          "net_amount": 60.61,
+          "tax_amount": 5.63,
+          "is_discounted": true
+        },
+        {
+          "line_id": "004",
+          "product_code": "0000999",
+          "product_name": "Calentitos (cortesía de la casa)",
+          "product_category": "STARTER",
+          "quantity": 1,
+          "unit_price": 0.0,
+          "gross_amount": 0.0,
+          "discount_amount": 0.0,
+          "net_amount": 0.0,
+          "tax_amount": 0.0,
+          "is_discounted": false
+        }
+      ]
+    },
+    {
+      "ticket_id": "POLO-00018403",
+      "ticket_number": "00018403",
+      "status": "CLOSED",
+      "opened_at": "2026-12-01T20:10:00-05:00",
+      "closed_at": "2026-12-01T22:35:00-05:00",
+      "business_date": "2026-12-01",
+      "meal_period": "DINNER",
+      "table": {
+        "table_number": "015",
+        "table_area": "SALON"
+      },
+      "waiter": {
+        "waiter_id": "0121",
+        "waiter_name": "Mozo Ejemplo 2"
+      },
+      "covers": 4,
+      "currency": "PEN",
+      "amounts": {
+        "gross_amount": 773.01,
+        "discount_amount": 0.0,
+        "net_amount": 707.29,
+        "tax_amount": 65.72,
+        "service_charge_amount": 81.37,
+        "tip_amount": 70.0,
+        "total_paid_amount": 843.01
+      },
+      "payment_methods": [
+        {
+          "payment_method": "CREDIT_CARD",
+          "payment_brand": "MASTERCARD",
+          "amount": 500.0
+        },
+        {
+          "payment_method": "QR",
+          "payment_brand": "YAPE",
+          "amount": 273.01
+        }
+      ],
+      "items": [
+        {
+          "line_id": "001",
+          "product_code": "0000801",
+          "product_name": "Porterhouse x Kg",
+          "product_category": "MAIN_COURSE",
+          "quantity": 1,
+          "unit_price": 321.98,
+          "gross_amount": 321.98,
+          "discount_amount": 0.0,
+          "net_amount": 294.61,
+          "tax_amount": 27.37,
+          "is_discounted": false
+        },
+        {
+          "line_id": "002",
+          "product_code": "0000412",
+          "product_name": "Entraña 400 gr",
+          "product_category": "MAIN_COURSE",
+          "quantity": 1,
+          "unit_price": 193.19,
+          "gross_amount": 193.19,
+          "discount_amount": 0.0,
+          "net_amount": 176.76,
+          "tax_amount": 16.43,
+          "is_discounted": false
+        },
+        {
+          "line_id": "003",
+          "product_code": "0000903",
+          "product_name": "Malbec Catena (botella)",
+          "product_category": "WINE",
+          "quantity": 1,
+          "unit_price": 210.0,
+          "gross_amount": 210.0,
+          "discount_amount": 0.0,
+          "net_amount": 192.15,
+          "tax_amount": 17.85,
+          "is_discounted": false
+        },
+        {
+          "line_id": "004",
+          "product_code": "0000301",
+          "product_name": "Papas fritas",
+          "product_category": "SIDE_DISH",
+          "quantity": 2,
+          "unit_price": 23.92,
+          "gross_amount": 47.84,
+          "discount_amount": 0.0,
+          "net_amount": 43.77,
+          "tax_amount": 4.07,
+          "is_discounted": false
+        }
+      ]
+    }
+  ]
+}
