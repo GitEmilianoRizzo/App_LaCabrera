@@ -48,6 +48,7 @@ curl -X POST https://lacabrera-test.pillow.com.ar/api/v1/sales/daily-batch \
 - **Horario:** todos los días a las **06:00, hora de Lima**, con el **día anterior completo**.
 - **batch_id:** `LC-<código del local>-<AAAAMMDD>-001`. Por ejemplo, `LC-LIMA_POLO-20261201-001` y `LC-LIMA_MIRAFLORES-20261201-001`.
 - `upload_type`: `"FULL_DAY"`. `schema_version`: `"1.0"`.
+- **Por ahora, envíen solo tickets cerrados** (`"status": "CLOSED"`, con `closed_at`). Un ticket enviado abierto no se puede actualizar después (ver punto 8).
 - En `franchise`: `"franchise_code": "LIMA_POLO"` (o `"LIMA_MIRAFLORES"`), `"timezone": "America/Lima"`, `"currency": "PEN"`.
 - Agregar `"amounts_include_tax": false` en `batch_header`.
 
@@ -116,7 +117,7 @@ Una línea con cantidad 2, por ejemplo Agua Munay ×2 a 17,00:
    Con los nombres de hoy, la mesa, el mozo y el medio de pago se pierden.
 5. **Ticket de cortesía "Lupa":**
    - Todos los días llega un ticket con 25 líneas "Lupa" a 0,10, sin mesa, sin cubiertos y sin pago: el 00004790 el 22/11 y el 00004791 el 23/11.
-   - ¿Qué es? Si no es una venta, no lo envíen.
+   - ¿Qué es? Si no es una venta, no lo envíen, o envíenlo con `"status": "CANCELLED"` (así no suma a la venta ni a los tickets).
    - Las cortesías dentro de un ticket de venta van como líneas con importe 0. El campo `is_complimentary` no forma parte del modelo.
 6. **Medios de pago:**
    - Todos los pagos llegan como tarjeta de crédito. ¿No hubo efectivo, débito ni Yape/Plin?
@@ -139,6 +140,7 @@ Una línea con cantidad 2, por ejemplo Agua Munay ×2 a 17,00:
 Así funciona hoy:
 - Un `batch_id` repetido se rechaza con **409**.
 - Los tickets que ya recibimos **no se actualizan** si se envían de nuevo.
+- Por eso, **por ahora se envían solo tickets cerrados**: un ticket que llega abierto quedaría así aunque después se cierre.
 
 Si un día ya enviado tiene un error, **escríbanos antes de reenviar** y lo coordinamos.
 

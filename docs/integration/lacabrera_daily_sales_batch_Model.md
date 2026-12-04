@@ -191,7 +191,7 @@ Ejemplo numérico (ticket con descuento, tasas ilustrativas):
 
 Ejemplo, Agua ×2 a 17,00: `quantity` 2, `unit_price` 17,00, `gross_amount` **34,00**, `tax_amount` 2,89 y `net_amount` **31,11**, de la línea completa.
 
-**Cortesías:** un producto sin cargo dentro de un ticket de venta va como línea con `unit_price`, `gross_amount` y `net_amount` en 0. Un ticket interno que no es venta (consumo de personal, pruebas) **no se envía**.
+**Cortesías:** un producto sin cargo dentro de un ticket de venta va como línea con `unit_price`, `gross_amount` y `net_amount` en 0. Un ticket interno que no es venta (consumo de personal, pruebas) **no se envía**, o se envía con `"status": "CANCELLED"` (no suma).
 
 ## 3. Valores válidos
 
@@ -200,7 +200,7 @@ Ejemplo, Agua ×2 a 17,00: `quantity` 2, `unit_price` 17,00, `gross_amount` **34
 | Valor | Uso | Cómo lo toma la plataforma |
 |---|---|---|
 | `CLOSED` | Ticket cerrado y cobrado | Suma a la venta |
-| `OPEN` | Ticket todavía abierto (no debería haber en un `FULL_DAY` del día anterior) | Se guarda; evitar enviarlos |
+| `OPEN` | Ticket todavía abierto | Se guarda, pero **no se actualiza** si después llega cerrado: por ahora, enviar solo tickets cerrados |
 | `CANCELLED` | Cancelado antes de cobrar | Se guarda como anulado: **no suma** |
 | `VOIDED` | Anulado | Se guarda como anulado: **no suma** |
 | `REFUNDED` | Devuelto | Se guarda como anulado: **no suma** |
